@@ -211,13 +211,27 @@ export default function App() {
   };
 
   const finishJar = async () => {
+    if (state.coins < state.jarGoal) {
+      const result = await completeJar(state);
+      setState(result.state);
+      setToast({
+        title: '아직 항아리가 덜 찼어요',
+        description: '복돈을 더 모으면 항아리를 완성할 수 있어요.',
+      });
+      return;
+    }
+
+    const ad = await playRewardedAd();
+    if (!ad) {
+      return;
+    }
+
     const result = await completeJar(state);
     setState(result.state);
-    setToast(
-      result.completed
-        ? { title: '돈항아리 하나를 채웠어요', description: '다음 항아리는 조금 더 크게 준비됐어요.' }
-        : { title: '아직 항아리가 덜 찼어요', description: '복돈을 더 모으면 항아리를 완성할 수 있어요.' },
-    );
+    setToast({
+      title: result.completed ? '돈항아리 하나를 채웠어요' : '아직 항아리가 덜 찼어요',
+      description: result.completed ? '광고 보상으로 다음 항아리가 열렸어요.' : '복돈을 더 모으면 항아리를 완성할 수 있어요.',
+    });
   };
 
   const playRewardedAd = async () => {
@@ -383,7 +397,7 @@ export default function App() {
           </div>
         </div>
         <Button size="medium" disabled={busyAction != null || state.coins < state.jarGoal} onClick={() => runAction('complete', finishJar)}>
-          완성
+          광고 보고 완성
         </Button>
       </section>
 
