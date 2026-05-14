@@ -1,6 +1,8 @@
 node_modules/
 dist/
 .superpowers/
+.granite/
+*.ait
 
 .env
 .env.local
