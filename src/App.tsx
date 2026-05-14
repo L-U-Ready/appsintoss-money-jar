@@ -1,0 +1,536 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  BadgeCheck,
+  CalendarCheck,
+  Cat,
+  Coins,
+  Gauge,
+  Gift,
+  History,
+  Share2,
+  ShieldCheck,
+  Timer,
+  Vault,
+  Zap,
+} from 'lucide-react';
+import { Button } from '@toss/tds-mobile';
+import { getUserHash, showRewardedAd, startFriendInvite } from './ait';
+import { CONTACTS_VIRAL_MODULE_ID, hasRewardedAdGroupId, REWARDED_AD_GROUP_ID } from './config';
+import {
+  claimAccumulatedCoins,
+  clearObstacleEvent,
+  completeJar,
+  getCoinDropIntervalMs,
+  getCurrentLevel,
+  getCurrentObstacleEvent,
+  getGoldenJarCoins,
+  getJarProgress,
+  getNextCoinRemainingMs,
+  getObstacleProtectionRemainingMinutes,
+  getPendingCoins,
+  getSuperMouseBonus,
+  getTodayKey,
+  grantReward,
+  isObstacleProtectionActive,
+  loadRewardState,
+  RewardState,
+  summonSuperMouse,
+} from './rewards';
+
+type Toast = {
+  title: string;
+  description: string;
+};
+
+export default function App() {
+  const [state, setState] = useState<RewardState | null>(null);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [toast, setToast] = useState<Toast | null>(null);
+  const [now, setNow] = useState(Date.now());
+
+  useEffect(() => {
+    getUserHash().then(async (userHash) => {
+      setState(await loadRewardState(userHash));
+    });
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (toast == null) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => setToast(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const pendingCoins = useMemo(() => {
+    if (state == null) {
+      return 0;
+    }
+
+    now;
+    return getPendingCoins(state);
+  }, [state, now]);
+
+  const nextCoinRemainingMs = useMemo(() => {
+    if (state == null) {
+      return 0;
+    }
+
+    now;
+    return getNextCoinRemainingMs(state);
+  }, [state, now]);
+
+  if (state == null) {
+    return (
+      <main className="app app--loading">
+        <div className="loadingMark">
+          <Vault size={28} />
+        </div>
+      </main>
+    );
+  }
+
+  const progress = getJarProgress(state);
+  const level = getCurrentLevel(state.coins);
+  const obstacleEvent = getCurrentObstacleEvent(state);
+  const obstacleProtectionActive = isObstacleProtectionActive(state);
+  const obstacleCopy = getObstacleCopy(obstacleEvent, obstacleProtectionActive, state);
+
+  const runAction = async (actionName: string, action: () => Promise<void>) => {
+    if (busyAction != null) {
+      return;
+    }
+
+    setBusyAction(actionName);
+    try {
+      await action();
+    } catch {
+      setToast({
+        title: '처리하지 못했어요',
+        description: '잠시 뒤 다시 시도해 주세요.',
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const claimCoins = async () => {
+    const result = await claimAccumulatedCoins(state);
+    setState(result.state);
+    setToast(
+      result.claimed > 0
+        ? { title: `복돈 ${formatCoin(result.claimed)}을 받았어요`, description: '시간이 지나면 다시 쌓여요.' }
+        : { title: '아직 받을 복돈이 없어요', description: '조금 더 기다리거나 광고로 황금항아리를 열어보세요.' },
+    );
+  };
+
+  const summonSuperMouseWithAd = async () => {
+    const ad = await playRewardedAd();
+    if (!ad) {
+      return;
+    }
+
+    const next = await summonSuperMouse(state);
+    setState(next);
+    setToast({
+      title: '슈퍼 동전쥐를 불렀어요',
+      description: `다음에 받을 때 황금 동전 ${formatCoin(getSuperMouseBonus())}이 함께 와요.`,
+    });
+  };
+
+  const openGoldenJar = async () => {
+    if (state.openedGoldenJarToday) {
+      setToast({
+        title: '오늘 황금항아리는 이미 열었어요',
+        description: '내일 다시 도전할 수 있어요.',
+      });
+      return;
+    }
+
+    const ad = await playRewardedAd();
+    if (!ad) {
+      return;
+    }
+
+    const coins = getGoldenJarCoins();
+    const result = await grantReward(state, {
+      reason: 'golden_jar',
+      rewardKey: `${getTodayKey()}:golden_jar`,
+      amount: coins,
+    });
+
+    setState(result.state);
+    setToast({
+      title: `황금 동굴에서 ${formatCoin(coins)}`,
+      description: '동전쥐가 오늘의 보너스 복돈을 찾았어요.',
+    });
+  };
+
+  const clearObstacleWithAd = async () => {
+    const ad = await playRewardedAd();
+    if (!ad) {
+      return;
+    }
+
+    const next = await clearObstacleEvent(state);
+    setState(next);
+    setToast({
+      title: obstacleEvent === 'coin_thief' ? '보초 동전쥐를 불렀어요' : '슈퍼 동전쥐를 소환했어요',
+      description: obstacleEvent === 'coin_thief' ? '1시간 동안 복돈을 지켜줘요.' : '1시간 동안 고양이가 나타나지 않아요.',
+    });
+  };
+
+  const inviteFriend = async () => {
+    const reward = await startFriendInvite(CONTACTS_VIRAL_MODULE_ID);
+    const coins = Math.max(Number(reward.amount) || 300, 300);
+    const result = await grantReward(state, {
+      reason: 'friend_invite',
+      rewardKey: `${getTodayKey()}:friend_invite`,
+      amount: coins,
+    });
+
+    setState(result.state);
+    setToast({
+      title: result.granted ? `공유 보너스 ${formatCoin(coins)}` : '오늘 공유 보상은 이미 받았어요',
+      description: reward.isMock ? '브라우저에서는 테스트 보상으로 처리했어요.' : '공유 완료 이벤트가 확인됐어요.',
+    });
+  };
+
+  const finishJar = async () => {
+    const result = await completeJar(state);
+    setState(result.state);
+    setToast(
+      result.completed
+        ? { title: '돈항아리 하나를 채웠어요', description: '다음 항아리는 조금 더 크게 준비됐어요.' }
+        : { title: '아직 항아리가 덜 찼어요', description: '복돈을 더 모으면 항아리를 완성할 수 있어요.' },
+    );
+  };
+
+  const playRewardedAd = async () => {
+    if (!hasRewardedAdGroupId()) {
+      setToast({
+        title: '광고 그룹 ID가 필요해요',
+        description: '.env에 VITE_REWARDED_AD_GROUP_ID를 설정하면 실제 광고가 연결돼요.',
+      });
+      return false;
+    }
+
+    const ad = await showRewardedAd(REWARDED_AD_GROUP_ID);
+    if (!ad.earned) {
+      setToast({
+        title: '광고 시청이 완료되지 않았어요',
+        description: '보상 조건을 충족하면 복돈을 받을 수 있어요.',
+      });
+      return false;
+    }
+
+    return true;
+  };
+
+  return (
+    <main className="app moneyJarApp">
+      <section className="jarHero">
+        <div className="heroTop">
+          <div>
+            <p className="eyebrow">오늘의 돈항아리</p>
+            <h1>동전쥐가 복돈을 모으고 있어요</h1>
+          </div>
+          <div className="heroIcon" aria-hidden="true">
+            <Vault size={30} />
+          </div>
+        </div>
+
+        <div className="jarStage" aria-label="돈항아리 진행도">
+          <div className="speech">
+            <Coins size={18} />
+            <span>
+              {pendingCoins > 0
+                ? `동전쥐가 ${formatCoin(pendingCoins)}을 가져왔어요`
+                : obstacleEvent === 'cat_nap'
+                  ? `고양이가 낮잠 중이라 돌아오는 중 · ${formatDuration(nextCoinRemainingMs)}`
+                  : obstacleEvent === 'coin_thief'
+                    ? `도둑쥐가 복돈을 노리는 중 · ${formatDuration(nextCoinRemainingMs)}`
+                    : `동전쥐가 돌아오는 중 · ${formatDuration(nextCoinRemainingMs)}`}
+            </span>
+          </div>
+          <div className="jarVisual">
+            <div className="coinMouse" aria-hidden="true">
+              <span className="mouseEar mouseEarLeft" />
+              <span className="mouseEar mouseEarRight" />
+              <span className="mouseBody" />
+              <span className="mouseTail" />
+              <span className="mouseCoin" />
+            </div>
+            <div className="fallingCoin" style={{ animationDuration: `${getCoinDropIntervalMs(state)}ms` }} />
+            <div className="jarNeck" />
+            <div className="jarBody">
+              <div className="jarFill" style={{ height: `${Math.max(progress, 8)}%` }} />
+              <div className="jarCoins" aria-hidden="true">
+                <span />
+                <span />
+                <span />
+              </div>
+            </div>
+            <div className="jarBase" />
+          </div>
+        </div>
+
+        <div className="jarStats">
+          <div>
+            <span>모은 복돈</span>
+            <strong>{formatCoin(state.coins)}</strong>
+          </div>
+          <div>
+            <span>항아리 목표</span>
+            <strong>{formatCoin(state.jarGoal)}</strong>
+          </div>
+        </div>
+
+        <div className="progressBlock">
+          <div className="progressLabel">
+            <span>{level.name}</span>
+            <b>{Math.floor(progress)}%</b>
+          </div>
+          <div className="progressTrack">
+            <div className="progressFill" style={{ width: `${progress}%` }} />
+          </div>
+        </div>
+
+        <Button size="large" disabled={busyAction != null || pendingCoins <= 0} onClick={() => runAction('claim', claimCoins)}>
+          {pendingCoins > 0
+            ? `동전쥐에게 ${formatCoin(pendingCoins)} 받기`
+            : obstacleEvent === 'cat_nap'
+              ? `고양이 피해 오는 중 ${formatDuration(nextCoinRemainingMs)}`
+              : obstacleEvent === 'coin_thief'
+                ? `복돈 지키는 중 ${formatDuration(nextCoinRemainingMs)}`
+                : `동전쥐 기다리는 중 ${formatDuration(nextCoinRemainingMs)}`}
+        </Button>
+      </section>
+
+      <section className="boostGrid" aria-label="광고 보너스">
+        <BoostCard
+          icon={<Zap size={26} />}
+          title="슈퍼 동전쥐"
+          description={state.superMouseBonus > 0 ? `다음 수령에 ${formatCoin(state.superMouseBonus)} 추가` : '광고 보고 다음에 황금 동전을 가져와요'}
+          badge="AD"
+          disabled={busyAction != null || state.superMouseBonus > 0}
+          loading={busyAction === 'double'}
+          onClick={() => runAction('double', summonSuperMouseWithAd)}
+        />
+        <BoostCard
+          icon={<Gift size={26} />}
+          title="황금 동굴"
+          description={state.openedGoldenJarToday ? '내일 다시 갈 수 있어요' : '광고 보고 보너스 복돈 찾기'}
+          badge="AD"
+          disabled={busyAction != null || state.openedGoldenJarToday}
+          loading={busyAction === 'golden'}
+          onClick={() => runAction('golden', openGoldenJar)}
+        />
+      </section>
+
+      <section className="missionList">
+        {obstacleCopy != null ? (
+          <MissionRow
+            icon={obstacleCopy.icon}
+            title={obstacleCopy.title}
+            description={obstacleCopy.description}
+            actionLabel={obstacleCopy.actionLabel}
+            disabled={obstacleProtectionActive || busyAction != null}
+            loading={busyAction === 'boost'}
+            onClick={() => runAction('boost', clearObstacleWithAd)}
+          />
+        ) : null}
+        <MissionRow
+          icon={<Share2 size={22} />}
+          title="친구에게 공유하기"
+          description={state.invitedToday ? '오늘 공유 보상 완료' : '공유 완료 시 보너스 복돈을 받아요'}
+          actionLabel={state.invitedToday ? '완료' : '공유'}
+          disabled={state.invitedToday || busyAction != null}
+          loading={busyAction === 'invite'}
+          onClick={() => runAction('invite', inviteFriend)}
+        />
+        <MissionRow
+          icon={<CalendarCheck size={22} />}
+          title="일주일 방문 미션"
+          description={`${state.streak}일 연속 방문 중이에요`}
+          actionLabel={`${state.streak}일`}
+          disabled
+          loading={false}
+          onClick={() => undefined}
+        />
+      </section>
+
+      <section className="completeCard">
+        <div>
+          <Gauge size={23} />
+          <div>
+            <h2>돈항아리 완성</h2>
+            <p>항아리를 가득 채우면 다음 단계가 열려요.</p>
+          </div>
+        </div>
+        <Button size="medium" disabled={busyAction != null || state.coins < state.jarGoal} onClick={() => runAction('complete', finishJar)}>
+          완성
+        </Button>
+      </section>
+
+      <section className="nativeAdMock">
+        <span>AD</span>
+        <div>
+          <strong>추천 광고 영역</strong>
+          <p>미션 사이에 피드형 광고를 배치하기 좋은 위치예요.</p>
+        </div>
+      </section>
+
+      <section className="history">
+        <div className="sectionTitle">
+          <History size={19} />
+          <h2>최근 적립</h2>
+        </div>
+        {state.ledger.length === 0 ? (
+          <p className="empty">아직 적립 내역이 없어요.</p>
+        ) : (
+          <ul>
+            {state.ledger.slice(0, 5).map((item) => (
+              <li key={item.id}>
+                <BadgeCheck size={18} />
+                <span>{getReasonLabel(item.reason)}</span>
+                <b>{item.amount > 0 ? `+${formatCoin(item.amount)}` : '적용'}</b>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <div className="bannerAdMock">
+        <span>AD</span>
+        <p>하단 배너 광고 영역</p>
+      </div>
+
+      {toast != null ? (
+        <div className="toast" role="status">
+          <strong>{toast.title}</strong>
+          <span>{toast.description}</span>
+        </div>
+      ) : null}
+    </main>
+  );
+}
+
+function formatCoin(amount: number) {
+  return `${amount.toLocaleString()}닢`;
+}
+
+function formatDuration(ms: number) {
+  const totalSeconds = Math.max(Math.ceil(ms / 1000), 0);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
+
+type BoostCardProps = {
+  icon: React.ReactNode;
+  title: string;
+  description: string;
+  badge: string;
+  disabled: boolean;
+  loading: boolean;
+  onClick: () => void;
+};
+
+function BoostCard({ icon, title, description, badge, disabled, loading, onClick }: BoostCardProps) {
+  return (
+    <button className="boostCard" disabled={disabled || loading} onClick={onClick}>
+      <span className="adBadge">{badge}</span>
+      <span className="boostIcon">{icon}</span>
+      <strong>{title}</strong>
+      <small>{loading ? '처리 중' : description}</small>
+    </button>
+  );
+}
+
+type MissionRowProps = {
+  icon: React.ReactNode;
+  title: string;
+  description: string;
+  actionLabel: string;
+  disabled: boolean;
+  loading: boolean;
+  onClick: () => void;
+};
+
+function MissionRow({ icon, title, description, actionLabel, disabled, loading, onClick }: MissionRowProps) {
+  return (
+    <article className="missionRow">
+      <div className="missionIcon" aria-hidden="true">
+        {icon}
+      </div>
+      <div>
+        <h2>{title}</h2>
+        <p>{description}</p>
+      </div>
+      <Button size="small" disabled={disabled || loading} onClick={onClick}>
+        {loading ? '처리 중' : actionLabel}
+      </Button>
+    </article>
+  );
+}
+
+function getReasonLabel(reason: string) {
+  switch (reason) {
+    case 'claim':
+      return '자동 적립 수령';
+    case 'super_mouse':
+      return '슈퍼 동전쥐';
+    case 'golden_jar':
+      return '황금항아리';
+    case 'obstacle_event':
+      return '방해 이벤트 해결';
+    case 'friend_invite':
+      return '친구 공유 보상';
+    case 'jar_completed':
+      return '돈항아리 완성';
+    default:
+      return '복돈 적립';
+  }
+}
+
+function getObstacleCopy(
+  event: ReturnType<typeof getCurrentObstacleEvent>,
+  protectionActive: boolean,
+  state: RewardState,
+) {
+  if (protectionActive) {
+    return {
+      icon: <Timer size={22} />,
+      title: '보초 동전쥐가 지켜보는 중',
+      description: `${getObstacleProtectionRemainingMinutes(state)}분 동안 방해 이벤트가 나타나지 않아요`,
+      actionLabel: '안전',
+    };
+  }
+
+  if (event === 'cat_nap') {
+    return {
+      icon: <Cat size={22} />,
+      title: '고양이가 길목에서 낮잠 중',
+      description: '동전쥐가 돌아오는 데 시간이 더 걸려요',
+      actionLabel: '슈퍼 동전쥐',
+    };
+  }
+
+  if (event === 'coin_thief') {
+    return {
+      icon: <ShieldCheck size={22} />,
+      title: '도둑쥐가 복돈을 노리고 있어요',
+      description: '그냥 두면 다음 복돈을 조금 놓칠 수 있어요',
+      actionLabel: '보초 동전쥐',
+    };
+  }
+
+  return null;
+}
