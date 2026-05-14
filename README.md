@@ -92,8 +92,10 @@ npm run dev
 - 보상형 광고: `loadFullScreenAd()` 후 `showFullScreenAd()`의 `userEarnedReward` 이벤트에서만 복돈 적립
 - 친구초대: `contactsViral()`의 `sendViral` 이벤트에서 보너스 복돈 적립
 
-실제 보상형 광고를 띄우려면 앱인토스 콘솔에서 발급받은 광고 그룹 ID를 `.env`에 넣어야 합니다.
+실제 광고를 띄우려면 앱인토스 콘솔에서 발급받은 광고 그룹 ID를 `.env`에 넣어야 합니다.
 
 ```bash
 VITE_REWARDED_AD_GROUP_ID=발급받은_보상형_광고_GROUP_ID
+VITE_FEED_AD_GROUP_ID=발급받은_피드형_광고_GROUP_ID
+VITE_BANNER_AD_GROUP_ID=발급받은_하단배너_광고_GROUP_ID
 ```

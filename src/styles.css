@@ -516,8 +516,7 @@ h1 {
 .missionRow,
 .completeCard,
 .history,
-.nativeAdMock,
-.bannerAdMock {
+.adSlot {
   background: #ffffff;
   border: 1px solid #e5e8eb;
   border-radius: 8px;
@@ -583,17 +582,41 @@ h1 {
   color: #00a878;
 }
 
-.nativeAdMock {
+.adSlot {
+  position: relative;
+  margin-top: 14px;
+  overflow: hidden;
+}
+
+.feedAdSlot {
+  min-height: 220px;
+}
+
+.bottomAdSlot {
+  min-height: 96px;
+}
+
+.adContainer {
+  width: 100%;
+  min-height: inherit;
+}
+
+.adFallback {
+  position: absolute;
+  inset: 0;
   display: flex;
   gap: 12px;
   align-items: center;
-  margin-top: 14px;
   padding: 16px;
-  border-style: dashed;
+  border: 1px dashed #d1d6db;
+  border-radius: 8px;
 }
 
-.nativeAdMock span,
-.bannerAdMock span {
+.bottomAdSlot .adFallback {
+  justify-content: center;
+}
+
+.adFallback span {
   flex: 0 0 auto;
   padding: 4px 7px;
   font-size: 11px;
@@ -603,8 +626,15 @@ h1 {
   border-radius: 5px;
 }
 
-.nativeAdMock strong {
+.adFallback strong {
   font-size: 15px;
+}
+
+.adFallback p {
+  margin-top: 4px;
+  font-size: 13px;
+  line-height: 1.35;
+  color: #6b7684;
 }
 
 .history {
@@ -646,16 +676,6 @@ h1 {
 
 .history li b {
   color: #191f28;
-}
-
-.bannerAdMock {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  justify-content: center;
-  min-height: 52px;
-  margin-top: 14px;
-  border-style: dashed;
 }
 
 .toast {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BadgeCheck,
   CalendarCheck,
@@ -14,8 +14,16 @@ import {
   Zap,
 } from 'lucide-react';
 import { Button } from '@toss/tds-mobile';
-import { getUserHash, showRewardedAd, startFriendInvite } from './ait';
-import { CONTACTS_VIRAL_MODULE_ID, hasRewardedAdGroupId, REWARDED_AD_GROUP_ID } from './config';
+import { attachBannerAd, getUserHash, showRewardedAd, startFriendInvite } from './ait';
+import {
+  BANNER_AD_GROUP_ID,
+  CONTACTS_VIRAL_MODULE_ID,
+  FEED_AD_GROUP_ID,
+  hasBannerAdGroupId,
+  hasFeedAdGroupId,
+  hasRewardedAdGroupId,
+  REWARDED_AD_GROUP_ID,
+} from './config';
 import {
   claimAccumulatedCoins,
   clearObstacleEvent,
@@ -379,13 +387,14 @@ export default function App() {
         </Button>
       </section>
 
-      <section className="nativeAdMock">
-        <span>AD</span>
-        <div>
-          <strong>추천 광고 영역</strong>
-          <p>미션 사이에 피드형 광고를 배치하기 좋은 위치예요.</p>
-        </div>
-      </section>
+      <TossBannerAd
+        adGroupId={FEED_AD_GROUP_ID}
+        enabled={hasFeedAdGroupId()}
+        variant="card"
+        className="feedAdSlot"
+        fallbackTitle="추천 광고 영역"
+        fallbackDescription="토스앱에서 피드형 광고가 표시돼요."
+      />
 
       <section className="history">
         <div className="sectionTitle">
@@ -407,10 +416,14 @@ export default function App() {
         )}
       </section>
 
-      <div className="bannerAdMock">
-        <span>AD</span>
-        <p>하단 배너 광고 영역</p>
-      </div>
+      <TossBannerAd
+        adGroupId={BANNER_AD_GROUP_ID}
+        enabled={hasBannerAdGroupId()}
+        variant="expanded"
+        className="bottomAdSlot"
+        fallbackTitle="하단 배너 광고 영역"
+        fallbackDescription="토스앱에서 배너 광고가 표시돼요."
+      />
 
       {toast != null ? (
         <div className="toast" role="status">
@@ -419,6 +432,78 @@ export default function App() {
         </div>
       ) : null}
     </main>
+  );
+}
+
+type TossBannerAdProps = {
+  adGroupId: string;
+  enabled: boolean;
+  variant: 'card' | 'expanded';
+  className: string;
+  fallbackTitle: string;
+  fallbackDescription: string;
+};
+
+function TossBannerAd({
+  adGroupId,
+  enabled,
+  variant,
+  className,
+  fallbackTitle,
+  fallbackDescription,
+}: TossBannerAdProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [showFallback, setShowFallback] = useState(!enabled);
+
+  useEffect(() => {
+    const element = containerRef.current;
+    if (!enabled || element == null) {
+      setShowFallback(true);
+      return;
+    }
+
+    let cancelled = false;
+    let attached: { destroy: () => void } | null = null;
+    setShowFallback(false);
+
+    attachBannerAd(adGroupId, element, {
+      variant,
+      onFallback: () => {
+        if (!cancelled) {
+          setShowFallback(true);
+        }
+      },
+    }).then((result) => {
+      if (cancelled) {
+        result?.destroy();
+        return;
+      }
+
+      attached = result;
+      if (result == null) {
+        setShowFallback(true);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      attached?.destroy();
+    };
+  }, [adGroupId, enabled, variant]);
+
+  return (
+    <section className={`adSlot ${className}`}>
+      <div ref={containerRef} className="adContainer" aria-label={fallbackTitle} />
+      {showFallback ? (
+        <div className="adFallback">
+          <span>AD</span>
+          <div>
+            <strong>{fallbackTitle}</strong>
+            <p>{fallbackDescription}</p>
+          </div>
+        </div>
+      ) : null}
+    </section>
   );
 }
 

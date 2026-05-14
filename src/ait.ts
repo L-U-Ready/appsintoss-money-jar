@@ -24,6 +24,7 @@ type ContactsViralEvent = {
 
 const DEV_USER_HASH_KEY = 'money-jar:dev-user-hash';
 const SDK_TIMEOUT_MS = 1200;
+let tossAdsInitializePromise: Promise<boolean> | null = null;
 
 async function loadFramework(): Promise<Record<string, any> | null> {
   try {
@@ -147,6 +148,63 @@ export async function startFriendInvite(moduleId: string) {
       },
     });
   }), SDK_TIMEOUT_MS).catch(() => ({ amount: 300, unit: 'bokdon', isMock: true }));
+}
+
+type BannerAdOptions = {
+  variant: 'card' | 'expanded';
+  onFallback?: () => void;
+};
+
+export async function attachBannerAd(adGroupId: string, element: HTMLElement, options: BannerAdOptions) {
+  const framework = await loadFramework();
+  const TossAds = framework?.TossAds;
+
+  if (
+    adGroupId.trim().length === 0 ||
+    TossAds == null ||
+    typeof TossAds.initialize !== 'function' ||
+    typeof TossAds.attachBanner !== 'function' ||
+    TossAds.initialize.isSupported?.() === false ||
+    TossAds.attachBanner.isSupported?.() === false
+  ) {
+    options.onFallback?.();
+    return null;
+  }
+
+  const initialized = await initializeTossAds(TossAds);
+  if (!initialized) {
+    options.onFallback?.();
+    return null;
+  }
+
+  const attached = TossAds.attachBanner(adGroupId, element, {
+    theme: 'auto',
+    tone: 'blackAndWhite',
+    variant: options.variant,
+    callbacks: {
+      onNoFill: options.onFallback,
+      onAdFailedToRender: options.onFallback,
+    },
+  });
+
+  return attached as { destroy: () => void };
+}
+
+function initializeTossAds(TossAds: any) {
+  if (tossAdsInitializePromise != null) {
+    return tossAdsInitializePromise;
+  }
+
+  tossAdsInitializePromise = new Promise<boolean>((resolve) => {
+    TossAds.initialize({
+      callbacks: {
+        onInitialized: () => resolve(true),
+        onInitializationFailed: () => resolve(false),
+      },
+    });
+  });
+
+  return tossAdsInitializePromise;
 }
 
 function wait(ms: number) {
