@@ -50,6 +50,8 @@ type Toast = {
   description: string;
 };
 
+const JAR_COMPLETION_REWARD_WON = 3;
+
 export default function App() {
   const [state, setState] = useState<RewardState | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -229,8 +231,8 @@ export default function App() {
     const result = await completeJar(state);
     setState(result.state);
     setToast({
-      title: result.completed ? '돈항아리 하나를 채웠어요' : '아직 항아리가 덜 찼어요',
-      description: result.completed ? '광고 보상으로 다음 항아리가 열렸어요.' : '복돈을 더 모으면 항아리를 완성할 수 있어요.',
+      title: result.completed ? `${JAR_COMPLETION_REWARD_WON}원 보상을 받았어요` : '아직 항아리가 덜 찼어요',
+      description: result.completed ? '돈항아리를 비우고 다음 항아리가 열렸어요.' : '복돈을 더 모으면 항아리를 완성할 수 있어요.',
     });
   };
 
@@ -393,7 +395,7 @@ export default function App() {
           <Gauge size={23} />
           <div>
             <h2>돈항아리 완성</h2>
-            <p>항아리를 가득 채우면 다음 단계가 열려요.</p>
+            <p>항아리를 가득 채우고 광고를 보면 {JAR_COMPLETION_REWARD_WON}원 보상을 받아요.</p>
           </div>
         </div>
         <Button size="medium" disabled={busyAction != null || state.coins < state.jarGoal} onClick={() => runAction('complete', finishJar)}>
