@@ -38,6 +38,7 @@ export type RewardState = {
   userHash: string;
   coins: number;
   jarGoal: number;
+  jarBrokenUntil: string | null;
   streak: number;
   lastVisitDate: string | null;
   lastClaimedAt: string;
@@ -62,18 +63,21 @@ type LegacyRewardState = Partial<RewardState> & {
   boostUntil?: string | null;
   catSafeUntil?: string | null;
   catEventActive?: boolean;
+  jarBrokenUntil?: string | null;
   ledger?: RewardLedgerItem[];
 };
 
 const STORAGE_PREFIX = 'money-jar:state:';
-const DEFAULT_JAR_GOAL = 10000;
+const DEFAULT_JAR_GOAL = 1000;
+const JAR_BREAK_EVERY = 5;
+const JAR_REPAIR_MINUTES = 30;
 const OBSTACLE_SAFE_HOURS = 1;
 const SUPER_MOUSE_BONUS = 120;
 const LEVELS: JarLevel[] = [
-  { name: '작은 돈항아리', minCoins: 0, nextCoins: 2500 },
-  { name: '든든한 돈항아리', minCoins: 2500, nextCoins: 5000 },
-  { name: '황금 돈항아리', minCoins: 5000, nextCoins: 8000 },
-  { name: '가득 찬 돈항아리', minCoins: 8000, nextCoins: null },
+  { name: '새 돈항아리', minCoins: 0, nextCoins: 250 },
+  { name: '묵직한 돈항아리', minCoins: 250, nextCoins: 600 },
+  { name: '가득 찬 돈항아리', minCoins: 600, nextCoins: 900 },
+  { name: '바꿀 준비 완료', minCoins: 900, nextCoins: null },
 ];
 
 export function createInitialState(userHash: string): RewardState {
@@ -81,6 +85,7 @@ export function createInitialState(userHash: string): RewardState {
     userHash,
     coins: 0,
     jarGoal: DEFAULT_JAR_GOAL,
+    jarBrokenUntil: null,
     streak: 1,
     lastVisitDate: getTodayKey(),
     lastClaimedAt: new Date().toISOString(),
@@ -112,7 +117,8 @@ export async function loadRewardState(userHash: string): Promise<RewardState> {
   const next: RewardState = {
     userHash,
     coins: saved.coins ?? 0,
-    jarGoal: saved.jarGoal ?? saved.towerGoal ?? DEFAULT_JAR_GOAL,
+    jarGoal: DEFAULT_JAR_GOAL,
+    jarBrokenUntil: saved.jarBrokenUntil ?? null,
     streak: getNextStreak(saved.lastVisitDate ?? null, saved.streak ?? 1),
     lastVisitDate: today,
     lastClaimedAt: saved.lastClaimedAt ?? new Date().toISOString(),
@@ -176,6 +182,10 @@ export async function grantReward(
 }
 
 export async function claimAccumulatedCoins(state: RewardState) {
+  if (isJarBroken(state)) {
+    return { state, claimed: 0 };
+  }
+
   const pending = getPendingCoins(state);
   const bonus = state.superMouseBonus;
   if (pending + bonus <= 0) {
@@ -242,6 +252,11 @@ export async function completeJar(state: RewardState) {
     return { state, completed: false };
   }
 
+  const completedJars = state.completedJars + 1;
+  const jarBrokenUntil =
+    completedJars % JAR_BREAK_EVERY === 0
+      ? new Date(Date.now() + JAR_REPAIR_MINUTES * 60 * 1000).toISOString()
+      : null;
   const item: RewardLedgerItem = {
     id: crypto.randomUUID(),
     userHash: state.userHash,
@@ -254,16 +269,33 @@ export async function completeJar(state: RewardState) {
   const next: RewardState = {
     ...state,
     coins: 0,
-    completedJars: state.completedJars + 1,
-    jarGoal: Math.round(state.jarGoal * 1.15),
+    completedJars,
+    jarGoal: DEFAULT_JAR_GOAL,
+    jarBrokenUntil,
+    lastClaimedAt: new Date().toISOString(),
     ledger: [item, ...state.ledger].slice(0, 40),
   };
 
   await saveRewardState(next);
-  return { state: next, completed: true };
+  return { state: next, completed: true, jarBroke: jarBrokenUntil != null };
+}
+
+export async function repairJar(state: RewardState) {
+  const next: RewardState = {
+    ...state,
+    jarBrokenUntil: null,
+    lastClaimedAt: new Date().toISOString(),
+  };
+
+  await saveRewardState(next);
+  return next;
 }
 
 export function getPendingCoins(state: RewardState) {
+  if (isJarBroken(state)) {
+    return 0;
+  }
+
   return getObstaclePendingCoins(state);
 }
 
@@ -308,6 +340,28 @@ export function getJarProgress(state: RewardState) {
   return Math.min((state.coins / state.jarGoal) * 100, 100);
 }
 
+export function isJarBroken(state: RewardState, now = Date.now()) {
+  now;
+  return state.jarBrokenUntil != null;
+}
+
+export function isJarRepairReady(state: RewardState, now = Date.now()) {
+  return state.jarBrokenUntil != null && new Date(state.jarBrokenUntil).getTime() <= now;
+}
+
+export function getJarRepairRemainingMs(state: RewardState, now = Date.now()) {
+  if (state.jarBrokenUntil == null) {
+    return 0;
+  }
+
+  return Math.max(new Date(state.jarBrokenUntil).getTime() - now, 0);
+}
+
+export function getJarCycleRemaining(completedJars: number) {
+  const completedInCycle = completedJars % JAR_BREAK_EVERY;
+  return JAR_BREAK_EVERY - completedInCycle;
+}
+
 export function getTodayKey() {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Seoul',
@@ -316,6 +370,7 @@ export function getTodayKey() {
     day: '2-digit',
   }).format(new Date());
 }
+
 
 function getNextStreak(lastVisitDate: string | null, currentStreak: number) {
   if (lastVisitDate == null) {

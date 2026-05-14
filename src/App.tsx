@@ -33,14 +33,19 @@ import {
   getCurrentObstacleEvent,
   getGoldenJarCoins,
   getJarProgress,
+  getJarCycleRemaining,
+  getJarRepairRemainingMs,
   getNextCoinRemainingMs,
   getObstacleProtectionRemainingMinutes,
   getPendingCoins,
   getSuperMouseBonus,
   getTodayKey,
   grantReward,
+  isJarBroken,
+  isJarRepairReady,
   isObstacleProtectionActive,
   loadRewardState,
+  repairJar,
   RewardState,
   summonSuperMouse,
 } from './rewards';
@@ -108,6 +113,10 @@ export default function App() {
 
   const progress = getJarProgress(state);
   const level = getCurrentLevel(state.coins);
+  const jarBroken = isJarBroken(state, now);
+  const jarRepairReady = isJarRepairReady(state, now);
+  const jarRepairRemainingMs = getJarRepairRemainingMs(state, now);
+  const jarCycleRemaining = getJarCycleRemaining(state.completedJars);
   const obstacleEvent = getCurrentObstacleEvent(state);
   const obstacleProtectionActive = isObstacleProtectionActive(state);
   const obstacleCopy = getObstacleCopy(obstacleEvent, obstacleProtectionActive, state);
@@ -131,6 +140,14 @@ export default function App() {
   };
 
   const claimCoins = async () => {
+    if (jarBroken) {
+      setToast({
+        title: '항아리가 깨졌어요',
+        description: '새 항아리로 바꾼 뒤 다시 복돈을 모을 수 있어요.',
+      });
+      return;
+    }
+
     const result = await claimAccumulatedCoins(state);
     setState(result.state);
     setToast(
@@ -213,9 +230,24 @@ export default function App() {
   };
 
   const finishJar = async () => {
+    if (jarBroken) {
+      if (!jarRepairReady) {
+        const ad = await playRewardedAd();
+        if (!ad) {
+          return;
+        }
+      }
+
+      const next = await repairJar(state);
+      setState(next);
+      setToast({
+        title: '새 항아리로 바꿨어요',
+        description: jarRepairReady ? '다시 복돈을 모을 수 있어요.' : '광고를 보고 바로 새 항아리를 받았어요.',
+      });
+      return;
+    }
+
     if (state.coins < state.jarGoal) {
-      const result = await completeJar(state);
-      setState(result.state);
       setToast({
         title: '아직 항아리가 덜 찼어요',
         description: '복돈을 더 모으면 항아리를 완성할 수 있어요.',
@@ -232,7 +264,11 @@ export default function App() {
     setState(result.state);
     setToast({
       title: result.completed ? `${JAR_COMPLETION_REWARD_WON}원 보상을 받았어요` : '아직 항아리가 덜 찼어요',
-      description: result.completed ? '돈항아리를 비우고 다음 항아리가 열렸어요.' : '복돈을 더 모으면 항아리를 완성할 수 있어요.',
+      description: result.jarBroke
+        ? '5번째 교체라 항아리가 깨졌어요. 새 항아리로 바꿔주세요.'
+        : result.completed
+          ? '새 항아리로 바꾸고 다시 복돈을 모아요.'
+          : '복돈을 더 모으면 항아리를 완성할 수 있어요.',
     });
   };
 
@@ -274,7 +310,11 @@ export default function App() {
           <div className="speech">
             <Coins size={18} />
             <span>
-              {pendingCoins > 0
+              {jarBroken
+                ? jarRepairReady
+                  ? '새 항아리를 받을 수 있어요'
+                  : `항아리 교체 준비 중 · ${formatDuration(jarRepairRemainingMs)}`
+                : pendingCoins > 0
                 ? `동전쥐가 ${formatCoin(pendingCoins)}을 가져왔어요`
                 : obstacleEvent === 'cat_nap'
                   ? `고양이가 낮잠 중이라 돌아오는 중 · ${formatDuration(nextCoinRemainingMs)}`
@@ -327,7 +367,11 @@ export default function App() {
         </div>
 
         <Button size="large" disabled={busyAction != null || pendingCoins <= 0} onClick={() => runAction('claim', claimCoins)}>
-          {pendingCoins > 0
+          {jarBroken
+            ? jarRepairReady
+              ? '새 항아리 받기'
+              : `새 항아리 준비 중 ${formatDuration(jarRepairRemainingMs)}`
+            : pendingCoins > 0
             ? `동전쥐에게 ${formatCoin(pendingCoins)} 받기`
             : obstacleEvent === 'cat_nap'
               ? `고양이 피해 오는 중 ${formatDuration(nextCoinRemainingMs)}`
@@ -394,12 +438,18 @@ export default function App() {
         <div>
           <Gauge size={23} />
           <div>
-            <h2>돈항아리 완성</h2>
-            <p>항아리를 가득 채우고 광고를 보면 {JAR_COMPLETION_REWARD_WON}원 보상을 받아요.</p>
+            <h2>{jarBroken ? '항아리가 깨졌어요' : '돈항아리 교체'}</h2>
+            <p>
+              {jarBroken
+                ? jarRepairReady
+                  ? '새 항아리로 바로 바꿀 수 있어요.'
+                  : `기다리거나 광고를 보면 바로 새 항아리를 받아요.`
+                : `${formatCoin(state.jarGoal)}을 모으고 광고를 보면 ${JAR_COMPLETION_REWARD_WON}원 보상을 받아요. ${jarCycleRemaining}번 뒤 항아리가 깨져요.`}
+            </p>
           </div>
         </div>
-        <Button size="medium" disabled={busyAction != null || state.coins < state.jarGoal} onClick={() => runAction('complete', finishJar)}>
-          광고 보고 완성
+        <Button size="medium" disabled={busyAction != null || (!jarBroken && state.coins < state.jarGoal)} onClick={() => runAction('complete', finishJar)}>
+          {jarBroken ? (jarRepairReady ? '새 항아리 받기' : '광고 보고 받기') : '광고 보고 교체'}
         </Button>
       </section>
 
