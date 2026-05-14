@@ -2,7 +2,7 @@ export const REWARDED_AD_GROUP_ID = import.meta.env.VITE_REWARDED_AD_GROUP_ID ??
 export const FEED_AD_GROUP_ID = import.meta.env.VITE_FEED_AD_GROUP_ID ?? '';
 export const BANNER_AD_GROUP_ID = import.meta.env.VITE_BANNER_AD_GROUP_ID ?? '';
 export const CONTACTS_VIRAL_MODULE_ID =
-  import.meta.env.VITE_CONTACTS_VIRAL_MODULE_ID ?? 'ceb100da-952f-4a8d-868d-a7596ec65067';
+  import.meta.env.VITE_CONTACTS_VIRAL_MODULE_ID ?? '032ea13a-f747-49fb-86c8-e28d0992c8e7';
 
 export function hasRewardedAdGroupId() {
   return REWARDED_AD_GROUP_ID.trim().length > 0;
