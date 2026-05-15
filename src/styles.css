@@ -142,11 +142,179 @@ h1 {
 .jarVisual {
   position: relative;
   display: grid;
-  width: 172px;
-  height: 174px;
+  width: 210px;
+  height: 184px;
   place-items: center;
   margin-top: 22px;
   overflow: visible;
+}
+
+.stageEvent {
+  position: absolute;
+  right: -4px;
+  bottom: 38px;
+  z-index: 4;
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+  min-width: 62px;
+  pointer-events: none;
+}
+
+.stageEvent small {
+  padding: 4px 7px;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  color: #5c4033;
+  white-space: nowrap;
+  background: rgba(255, 255, 255, 0.9);
+  border-radius: 999px;
+  box-shadow: 0 6px 12px rgba(147, 97, 34, 0.12);
+}
+
+.stageEventIcon {
+  position: relative;
+  display: block;
+  width: 54px;
+  height: 42px;
+}
+
+.stageEvent--cat {
+  right: -6px;
+  bottom: 22px;
+}
+
+.stageEvent--cat .stageEventIcon {
+  background: #f0b36f;
+  border: 3px solid #a56631;
+  border-radius: 999px 999px 14px 14px;
+  box-shadow: inset 0 5px 8px rgba(255, 255, 255, 0.45);
+}
+
+.stageEvent--cat .stageEventIcon::before,
+.stageEvent--cat .stageEventIcon::after {
+  position: absolute;
+  top: -8px;
+  width: 16px;
+  height: 16px;
+  content: "";
+  background: #f0b36f;
+  border-top: 3px solid #a56631;
+  border-left: 3px solid #a56631;
+  transform: rotate(45deg);
+}
+
+.stageEvent--cat .stageEventIcon::before {
+  left: 8px;
+}
+
+.stageEvent--cat .stageEventIcon::after {
+  right: 8px;
+}
+
+.stageEvent--thief {
+  right: -10px;
+  bottom: 18px;
+}
+
+.stageEvent--thief .stageEventIcon {
+  background: #7a5a42;
+  border: 3px solid #4d3526;
+  border-radius: 999px 999px 999px 14px;
+}
+
+.stageEvent--thief .stageEventIcon::before {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  width: 22px;
+  height: 7px;
+  content: "";
+  background: #2b2118;
+  border-radius: 999px;
+  box-shadow: -18px 9px 0 -1px #ffd666;
+}
+
+.stageEvent--guard .stageEventIcon,
+.stageEvent--super .stageEventIcon {
+  background: linear-gradient(145deg, #f4ddc4, #c9966c);
+  border: 3px solid #8b5e2f;
+  border-radius: 999px 999px 999px 14px;
+}
+
+.stageEvent--guard .stageEventIcon::before {
+  position: absolute;
+  top: 8px;
+  left: -9px;
+  width: 24px;
+  height: 28px;
+  content: "";
+  background: linear-gradient(180deg, #e4f1ff, #80bfff);
+  border: 3px solid #3182f6;
+  border-radius: 999px 999px 12px 12px;
+}
+
+.stageEvent--super .stageEventIcon::before {
+  position: absolute;
+  top: -7px;
+  right: -5px;
+  width: 20px;
+  height: 28px;
+  content: "";
+  background: #3182f6;
+  clip-path: polygon(45% 0, 100% 0, 64% 42%, 100% 42%, 35% 100%, 48% 55%, 12% 55%);
+}
+
+.stageEvent--golden {
+  left: -8px;
+  right: auto;
+  bottom: 42px;
+}
+
+.stageEvent--golden .stageEventIcon {
+  background:
+    radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.78) 0 12%, transparent 13%),
+    linear-gradient(180deg, #ffe399, #f08c00);
+  border: 4px solid #c97900;
+  border-radius: 50% 50% 45% 45%;
+  box-shadow: 0 10px 18px rgba(240, 140, 0, 0.24);
+}
+
+.stageEvent--golden .stageEventIcon::before {
+  position: absolute;
+  top: -11px;
+  right: -7px;
+  width: 18px;
+  height: 18px;
+  content: "";
+  background: #fff8c7;
+  border-radius: 999px;
+  box-shadow: -34px 14px 0 -5px #fff8c7;
+}
+
+.stageEvent--broken {
+  right: -8px;
+  bottom: 34px;
+}
+
+.stageEvent--broken .stageEventIcon {
+  background: linear-gradient(180deg, #fff8e7, #f4ddab);
+  border: 5px solid #d9bd80;
+  border-radius: 18px 18px 24px 24px;
+  transform: rotate(-6deg);
+}
+
+.stageEvent--broken .stageEventIcon::before {
+  position: absolute;
+  top: -4px;
+  left: 50%;
+  width: 4px;
+  height: 45px;
+  content: "";
+  background: #a56b2d;
+  transform: translateX(-50%) rotate(18deg);
+  opacity: 0.55;
 }
 
 .fallingCoin {

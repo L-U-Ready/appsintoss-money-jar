@@ -61,6 +61,7 @@ export default function App() {
   const [state, setState] = useState<RewardState | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
+  const [goldenJarPreviewCoins, setGoldenJarPreviewCoins] = useState<number | null>(null);
   const [now, setNow] = useState(Date.now());
 
   useEffect(() => {
@@ -120,6 +121,14 @@ export default function App() {
   const obstacleEvent = getCurrentObstacleEvent(state);
   const obstacleProtectionActive = isObstacleProtectionActive(state);
   const obstacleCopy = getObstacleCopy(obstacleEvent, obstacleProtectionActive, state);
+  const scene = getStageScene({
+    jarBroken,
+    jarRepairReady,
+    obstacleEvent,
+    obstacleProtectionActive,
+    superMouseActive: state.superMouseBonus > 0,
+    goldenJarPreviewCoins,
+  });
 
   const runAction = async (actionName: string, action: () => Promise<void>) => {
     if (busyAction != null) {
@@ -180,12 +189,14 @@ export default function App() {
       return;
     }
 
+    const coins = goldenJarPreviewCoins ?? getGoldenJarCoins();
+    setGoldenJarPreviewCoins(coins);
+
     const ad = await playRewardedAd();
     if (!ad) {
       return;
     }
 
-    const coins = getGoldenJarCoins();
     const result = await grantReward(state, {
       reason: 'golden_jar',
       rewardKey: `${getTodayKey()}:golden_jar`,
@@ -193,6 +204,7 @@ export default function App() {
     });
 
     setState(result.state);
+    setGoldenJarPreviewCoins(null);
     setToast({
       title: `황금 동굴에서 ${formatCoin(coins)}`,
       description: '동전쥐가 오늘의 보너스 복돈을 찾았어요.',
@@ -324,6 +336,7 @@ export default function App() {
             </span>
           </div>
           <div className="jarVisual">
+            <StageEvent scene={scene} />
             <div className="coinMouse" aria-hidden="true">
               <span className="mouseEar mouseEarLeft" />
               <span className="mouseEar mouseEarRight" />
@@ -394,7 +407,13 @@ export default function App() {
         <BoostCard
           icon={<Gift size={26} />}
           title="황금 동굴"
-          description={state.openedGoldenJarToday ? '내일 다시 갈 수 있어요' : '광고 보고 보너스 복돈 찾기'}
+          description={
+            state.openedGoldenJarToday
+              ? '내일 다시 갈 수 있어요'
+              : goldenJarPreviewCoins != null
+                ? `${formatCoin(goldenJarPreviewCoins)} 발견 · 광고 보고 받기`
+                : '보너스 복돈 먼저 찾기'
+          }
           badge="AD"
           disabled={busyAction != null || state.openedGoldenJarToday}
           loading={busyAction === 'golden'}
@@ -499,6 +518,87 @@ export default function App() {
       ) : null}
     </main>
   );
+}
+
+type StageScene = {
+  type: 'cat' | 'thief' | 'guard' | 'super' | 'golden' | 'broken' | null;
+  label: string;
+};
+
+function StageEvent({ scene }: { scene: StageScene }) {
+  if (scene.type == null) {
+    return null;
+  }
+
+  return (
+    <div className={`stageEvent stageEvent--${scene.type}`} aria-label={scene.label}>
+      <span className="stageEventIcon" />
+      <small>{scene.label}</small>
+    </div>
+  );
+}
+
+function getStageScene({
+  jarBroken,
+  jarRepairReady,
+  obstacleEvent,
+  obstacleProtectionActive,
+  superMouseActive,
+  goldenJarPreviewCoins,
+}: {
+  jarBroken: boolean;
+  jarRepairReady: boolean;
+  obstacleEvent: ReturnType<typeof getCurrentObstacleEvent>;
+  obstacleProtectionActive: boolean;
+  superMouseActive: boolean;
+  goldenJarPreviewCoins: number | null;
+}): StageScene {
+  if (jarBroken) {
+    return {
+      type: 'broken',
+      label: jarRepairReady ? '새 항아리 대기 중' : '항아리 수리 중',
+    };
+  }
+
+  if (goldenJarPreviewCoins != null) {
+    return {
+      type: 'golden',
+      label: `${formatCoin(goldenJarPreviewCoins)} 발견`,
+    };
+  }
+
+  if (obstacleProtectionActive) {
+    return {
+      type: 'guard',
+      label: '보초쥐가 지키는 중',
+    };
+  }
+
+  if (obstacleEvent === 'cat_nap') {
+    return {
+      type: 'cat',
+      label: '고양이 낮잠 중',
+    };
+  }
+
+  if (obstacleEvent === 'coin_thief') {
+    return {
+      type: 'thief',
+      label: '도둑쥐 출몰',
+    };
+  }
+
+  if (superMouseActive) {
+    return {
+      type: 'super',
+      label: '슈퍼 동전쥐 대기',
+    };
+  }
+
+  return {
+    type: null,
+    label: '',
+  };
 }
 
 type TossBannerAdProps = {
