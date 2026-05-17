@@ -5,7 +5,10 @@ export default defineConfig({
   brand: {
     displayName: '돈항아리',
     primaryColor: '#F08C00',
-    icon: '',
+    icon: 'https://static.toss.im/appsintoss/30535/5daa818a-1979-4ce5-9572-47ae4cbd56bd.png',
+  },
+  webViewProps: {
+    type: 'partner',
   },
   web: {
     host: 'localhost',
