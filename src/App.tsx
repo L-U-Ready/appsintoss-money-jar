@@ -57,8 +57,6 @@ type Toast = {
   description: string;
 };
 
-const JAR_COMPLETION_REWARD_WON = 3;
-
 export default function App() {
   const [state, setState] = useState<RewardState | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -310,7 +308,7 @@ export default function App() {
     const result = await completeJar(state);
     setState(result.state);
     setToast({
-      title: result.completed ? `${JAR_COMPLETION_REWARD_WON}원 보상을 받았어요` : '아직 항아리가 덜 찼어요',
+      title: result.completed ? '토스 포인트 지급 대상이 되었어요' : '아직 항아리가 덜 찼어요',
       description: result.jarBroke
         ? '5번째 교체라 항아리가 깨졌어요. 새 항아리로 바꿔주세요.'
         : result.completed
@@ -501,13 +499,13 @@ export default function App() {
                   ? '새 항아리로 바로 바꿀 수 있어요.'
                   : `기다리거나 광고를 보면 바로 새 항아리를 받아요.`
                 : jarFull
-                  ? `광고를 끝까지 보면 ${JAR_COMPLETION_REWARD_WON}원 보상을 받고 새 항아리로 다시 시작해요.`
-                  : `${formatCoin(state.jarGoal)}을 모으면 광고 보고 ${JAR_COMPLETION_REWARD_WON}원 보상을 받을 수 있어요. ${jarCycleRemaining}번 뒤 항아리가 깨져요.`}
+                  ? '광고를 보고 항아리를 비우면 토스 포인트 지급 대상이 되고 새 항아리로 다시 시작해요.'
+                  : `${formatCoin(state.jarGoal)}을 모으면 광고를 보고 토스 포인트 지급 대상이 될 수 있어요. ${jarCycleRemaining}번 뒤 항아리가 깨져요.`}
             </p>
           </div>
         </div>
         <Button size="medium" disabled={busyAction != null || (!jarBroken && !jarFull)} onClick={() => runAction('complete', finishJar)}>
-          {jarBroken ? (jarRepairReady ? '새 항아리 받기' : '광고 보고 바로 받기') : '광고 보고 3원 받고 교체'}
+          {jarBroken ? (jarRepairReady ? '새 항아리 받기' : '광고 보고 바로 받기') : '광고 보고 항아리 비우기'}
         </Button>
       </section>
 
@@ -855,7 +853,7 @@ function getHeroGuide({
   if (jarFull) {
     return {
       title: '항아리가 가득 찼어요',
-      description: `광고를 끝까지 보면 ${JAR_COMPLETION_REWARD_WON}원 보상을 받고 새 항아리로 다시 모아요.`,
+      description: '광고를 보고 항아리를 비우면 토스 포인트 지급 대상이 되고 새 항아리로 다시 모아요.',
     };
   }
 
