@@ -3,7 +3,7 @@ import { defineConfig } from '@apps-in-toss/web-framework/config';
 export default defineConfig({
   appName: 'money-jar',
   brand: {
-    displayName: '돈항아리',
+    displayName: '돈 항아리',
     primaryColor: '#F08C00',
     icon: 'https://static.toss.im/appsintoss/30535/5daa818a-1979-4ce5-9572-47ae4cbd56bd.png',
   },
