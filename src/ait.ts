@@ -69,6 +69,8 @@ export async function showRewardedAd(adGroupId: string) {
   const loadFullScreenAd = framework?.loadFullScreenAd;
   const showFullScreenAd = framework?.showFullScreenAd;
 
+  // Apps-in-Toss uses the same full-screen API for interstitial and rewarded ads.
+  // The ad group determines the type; rewards are granted only after userEarnedReward.
   if (
     typeof loadFullScreenAd !== 'function' ||
     typeof showFullScreenAd !== 'function' ||

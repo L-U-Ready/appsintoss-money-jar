@@ -6,11 +6,13 @@ import {
   Coins,
   Gauge,
   Gift,
+  HelpCircle,
   History,
   Share2,
   ShieldCheck,
   Timer,
   Vault,
+  X,
   Zap,
 } from 'lucide-react';
 import { Button } from '@toss/tds-mobile';
@@ -62,6 +64,9 @@ export default function App() {
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const [goldenJarPreviewCoins, setGoldenJarPreviewCoins] = useState<number | null>(null);
+  const [goldenCaveOpen, setGoldenCaveOpen] = useState(false);
+  const [goldenCaveSearching, setGoldenCaveSearching] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [now, setNow] = useState(Date.now());
   const loadedUserRef = useRef(false);
 
@@ -89,6 +94,19 @@ export default function App() {
     const timer = window.setTimeout(() => setToast(null), 2600);
     return () => window.clearTimeout(timer);
   }, [toast]);
+
+  useEffect(() => {
+    if (!goldenCaveOpen || !goldenCaveSearching) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      setGoldenJarPreviewCoins(getGoldenJarCoins());
+      setGoldenCaveSearching(false);
+    }, 1200);
+
+    return () => window.clearTimeout(timer);
+  }, [goldenCaveOpen, goldenCaveSearching]);
 
   const pendingCoins = useMemo(() => {
     if (state == null) {
@@ -193,7 +211,7 @@ export default function App() {
     });
   };
 
-  const openGoldenJar = async () => {
+  const startGoldenCaveSearch = async () => {
     if (state.openedGoldenJarToday) {
       setToast({
         title: '오늘 황금항아리는 이미 열었어요',
@@ -202,14 +220,22 @@ export default function App() {
       return;
     }
 
-    const coins = goldenJarPreviewCoins ?? getGoldenJarCoins();
-    setGoldenJarPreviewCoins(coins);
+    setGoldenJarPreviewCoins(null);
+    setGoldenCaveSearching(true);
+    setGoldenCaveOpen(true);
+  };
+
+  const claimGoldenJarWithAd = async () => {
+    if (goldenJarPreviewCoins == null) {
+      return;
+    }
 
     const ad = await playRewardedAd();
     if (!ad) {
       return;
     }
 
+    const coins = goldenJarPreviewCoins;
     const result = await grantReward(state, {
       reason: 'golden_jar',
       rewardKey: `${getTodayKey()}:golden_jar`,
@@ -218,6 +244,7 @@ export default function App() {
 
     setState(result.state);
     setGoldenJarPreviewCoins(null);
+    setGoldenCaveOpen(false);
     setToast({
       title: result.granted ? `황금 동굴에서 ${formatCoin(coins)}` : '항아리가 이미 가득 찼어요',
       description: result.granted ? '동전쥐가 오늘의 보너스 복돈을 찾았어요.' : '먼저 항아리를 교체한 뒤 다시 받아주세요.',
@@ -346,6 +373,9 @@ export default function App() {
             <p className="eyebrow">오늘의 돈항아리</p>
             <h1>동전쥐가 복돈을 모으고 있어요</h1>
           </div>
+          <button className="helpButton" type="button" aria-label="돈항아리 가이드 열기" onClick={() => setGuideOpen(true)}>
+            <HelpCircle size={22} />
+          </button>
         </div>
 
         <div className="jarStage" aria-label="돈항아리 진행도">
@@ -435,7 +465,7 @@ export default function App() {
           title="슈퍼 동전쥐"
           description={state.superMouseBonus > 0 ? `다음 수령에 ${formatCoin(state.superMouseBonus)} 추가` : '광고 보고 다음에 황금 동전을 가져와요'}
           badge="AD"
-          disabled={busyAction != null || state.superMouseBonus > 0 || jarFull}
+          disabled={busyAction != null || state.superMouseBonus > 0}
           loading={busyAction === 'double'}
           onClick={() => runAction('double', summonSuperMouseWithAd)}
         />
@@ -450,9 +480,9 @@ export default function App() {
                 : '보너스 복돈 먼저 찾기'
           }
           badge="AD"
-          disabled={busyAction != null || state.openedGoldenJarToday || jarFull}
+          disabled={busyAction != null || state.openedGoldenJarToday}
           loading={busyAction === 'golden'}
-          onClick={() => runAction('golden', openGoldenJar)}
+          onClick={() => runAction('golden', startGoldenCaveSearch)}
         />
       </section>
 
@@ -480,8 +510,8 @@ export default function App() {
         <MissionRow
           icon={<CalendarCheck size={22} />}
           title="일주일 방문 미션"
-          description={`${state.streak}일 연속 방문 중이에요`}
-          actionLabel={`${state.streak}일`}
+          description={`앱에 들어오면 자동 출석돼요. ${state.streak}일 연속 방문 중이에요`}
+          actionLabel="자동"
           disabled
           loading={false}
           onClick={() => undefined}
@@ -552,6 +582,45 @@ export default function App() {
           <strong>{toast.title}</strong>
           <span>{toast.description}</span>
         </div>
+      ) : null}
+
+      {goldenCaveOpen ? (
+        <Modal title="황금 동굴" onClose={() => setGoldenCaveOpen(false)}>
+          <div className="goldenCave">
+            <div className="caveMotion" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+            </div>
+            {goldenCaveSearching ? (
+              <>
+                <strong>동전쥐가 동굴을 탐색 중이에요</strong>
+                <p>잠시 후 오늘 찾은 복돈을 알려드릴게요.</p>
+              </>
+            ) : (
+              <>
+                <strong>{formatCoin(goldenJarPreviewCoins ?? 0)}을 발견했어요</strong>
+                <p>광고를 끝까지 보면 발견한 복돈을 항아리에 담을 수 있어요.</p>
+                <Button size="large" disabled={busyAction != null} onClick={() => runAction('golden', claimGoldenJarWithAd)}>
+                  광고 보고 받기
+                </Button>
+              </>
+            )}
+          </div>
+        </Modal>
+      ) : null}
+
+      {guideOpen ? (
+        <Modal title="돈항아리 가이드" onClose={() => setGuideOpen(false)}>
+          <div className="guideList">
+            <GuideItem title="복돈 모으기" description={`동전쥐가 5분마다 복돈을 가져와요. 최대 ${getRewardMaxAccumulationHours()}시간까지 쌓여요.`} />
+            <GuideItem title="슈퍼 동전쥐" description={`광고를 보면 다음 수령 때 황금 동전 ${formatCoin(getSuperMouseBonus())}이 함께 와요.`} />
+            <GuideItem title="황금 동굴" description="먼저 동굴을 탐색해 발견한 복돈을 확인하고, 광고를 보면 받을 수 있어요." />
+            <GuideItem title="방해 이벤트" description="고양이는 시간을 늦추고 도둑쥐는 다음 복돈을 줄여요. 광고를 보면 1시간 동안 막을 수 있어요." />
+            <GuideItem title="토스 포인트" description="항아리를 가득 채운 뒤 광고 보고 항아리를 비우면 토스 포인트 지급 대상이 돼요." />
+            <GuideItem title="일주일 방문 미션" description="버튼을 누르는 미션이 아니에요. 앱에 들어오면 자동으로 방문일이 기록돼요." />
+          </div>
+        </Modal>
       ) : null}
     </main>
   );
@@ -712,6 +781,39 @@ function TossBannerAd({
 
 function formatCoin(amount: number) {
   return `${amount.toLocaleString()}닢`;
+}
+
+function Modal({
+  title,
+  children,
+  onClose,
+}: {
+  title: string;
+  children: React.ReactNode;
+  onClose: () => void;
+}) {
+  return (
+    <div className="modalBackdrop" role="presentation">
+      <section className="modalSheet" role="dialog" aria-modal="true" aria-label={title}>
+        <div className="modalHeader">
+          <h2>{title}</h2>
+          <button type="button" aria-label="닫기" onClick={onClose}>
+            <X size={20} />
+          </button>
+        </div>
+        {children}
+      </section>
+    </div>
+  );
+}
+
+function GuideItem({ title, description }: { title: string; description: string }) {
+  return (
+    <article className="guideItem">
+      <strong>{title}</strong>
+      <p>{description}</p>
+    </article>
+  );
 }
 
 function formatDuration(ms: number) {
