@@ -615,6 +615,27 @@ h1 {
   transition: width 220ms ease;
 }
 
+.actionGuide {
+  display: grid;
+  gap: 4px;
+  padding: 13px 14px;
+  margin: 0 0 14px;
+  background: #fff8e7;
+  border: 1px solid rgba(240, 140, 0, 0.2);
+  border-radius: 8px;
+}
+
+.actionGuide strong {
+  font-size: 15px;
+  line-height: 1.35;
+}
+
+.actionGuide span {
+  font-size: 13px;
+  line-height: 1.45;
+  color: #6b4b24;
+}
+
 .boostGrid {
   display: grid;
   grid-template-columns: 1fr 1fr;

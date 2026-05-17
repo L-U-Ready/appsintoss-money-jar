@@ -121,6 +121,14 @@ export default function App() {
   const obstacleEvent = getCurrentObstacleEvent(state);
   const obstacleProtectionActive = isObstacleProtectionActive(state);
   const obstacleCopy = getObstacleCopy(obstacleEvent, obstacleProtectionActive, state);
+  const heroGuide = getHeroGuide({
+    jarBroken,
+    jarRepairReady,
+    jarRepairRemainingMs,
+    jarFull: state.coins >= state.jarGoal,
+    pendingCoins,
+    obstacleEvent,
+  });
   const scene = getStageScene({
     jarBroken,
     jarRepairReady,
@@ -313,9 +321,6 @@ export default function App() {
             <p className="eyebrow">오늘의 돈항아리</p>
             <h1>동전쥐가 복돈을 모으고 있어요</h1>
           </div>
-          <div className="heroIcon" aria-hidden="true">
-            <Vault size={30} />
-          </div>
         </div>
 
         <div className="jarStage" aria-label="돈항아리 진행도">
@@ -377,6 +382,11 @@ export default function App() {
           <div className="progressTrack">
             <div className="progressFill" style={{ width: `${progress}%` }} />
           </div>
+        </div>
+
+        <div className="actionGuide">
+          <strong>{heroGuide.title}</strong>
+          <span>{heroGuide.description}</span>
         </div>
 
         <Button size="large" disabled={busyAction != null || pendingCoins <= 0} onClick={() => runAction('claim', claimCoins)}>
@@ -463,12 +473,14 @@ export default function App() {
                 ? jarRepairReady
                   ? '새 항아리로 바로 바꿀 수 있어요.'
                   : `기다리거나 광고를 보면 바로 새 항아리를 받아요.`
-                : `${formatCoin(state.jarGoal)}을 모으고 광고를 보면 ${JAR_COMPLETION_REWARD_WON}원 보상을 받아요. ${jarCycleRemaining}번 뒤 항아리가 깨져요.`}
+                : state.coins >= state.jarGoal
+                  ? `광고를 끝까지 보면 ${JAR_COMPLETION_REWARD_WON}원 보상을 받고 새 항아리로 다시 시작해요.`
+                  : `${formatCoin(state.jarGoal)}을 모으면 광고 보고 ${JAR_COMPLETION_REWARD_WON}원 보상을 받을 수 있어요. ${jarCycleRemaining}번 뒤 항아리가 깨져요.`}
             </p>
           </div>
         </div>
         <Button size="medium" disabled={busyAction != null || (!jarBroken && state.coins < state.jarGoal)} onClick={() => runAction('complete', finishJar)}>
-          {jarBroken ? (jarRepairReady ? '새 항아리 받기' : '광고 보고 받기') : '광고 보고 교체'}
+          {jarBroken ? (jarRepairReady ? '새 항아리 받기' : '광고 보고 바로 받기') : '광고 보고 3원 받고 교체'}
         </Button>
       </section>
 
@@ -769,8 +781,8 @@ function getObstacleCopy(
     return {
       icon: <Cat size={22} />,
       title: '고양이가 길목에서 낮잠 중',
-      description: '동전쥐가 돌아오는 데 시간이 더 걸려요',
-      actionLabel: '슈퍼 동전쥐',
+      description: '동전쥐가 8분 뒤에 돌아와요. 광고를 보면 1시간 동안 고양이를 피해요.',
+      actionLabel: '슈퍼쥐 소환',
     };
   }
 
@@ -778,10 +790,71 @@ function getObstacleCopy(
     return {
       icon: <ShieldCheck size={22} />,
       title: '도둑쥐가 복돈을 노리고 있어요',
-      description: '그냥 두면 다음 복돈을 조금 놓칠 수 있어요',
-      actionLabel: '보초 동전쥐',
+      description: '그냥 두면 다음 복돈이 줄어요. 광고 보고 보초를 세우면 1시간 동안 막아요.',
+      actionLabel: '보초 세우기',
     };
   }
 
   return null;
+}
+
+function getHeroGuide({
+  jarBroken,
+  jarRepairReady,
+  jarRepairRemainingMs,
+  jarFull,
+  pendingCoins,
+  obstacleEvent,
+}: {
+  jarBroken: boolean;
+  jarRepairReady: boolean;
+  jarRepairRemainingMs: number;
+  jarFull: boolean;
+  pendingCoins: number;
+  obstacleEvent: ReturnType<typeof getCurrentObstacleEvent>;
+}) {
+  if (jarBroken) {
+    return jarRepairReady
+      ? {
+          title: '새 항아리를 받을 차례예요',
+          description: '새 항아리로 바꾸면 다시 복돈을 모을 수 있어요.',
+        }
+      : {
+          title: '항아리 교체를 기다리는 중이에요',
+          description: `그냥 기다리면 ${formatDuration(jarRepairRemainingMs)} 뒤에 받고, 광고를 보면 바로 새 항아리로 시작해요.`,
+        };
+  }
+
+  if (jarFull) {
+    return {
+      title: '항아리가 가득 찼어요',
+      description: `광고를 끝까지 보면 ${JAR_COMPLETION_REWARD_WON}원 보상을 받고 새 항아리로 다시 모아요.`,
+    };
+  }
+
+  if (obstacleEvent === 'coin_thief') {
+    return {
+      title: '다음 복돈이 줄어들 수 있어요',
+      description: '아래에서 광고 보고 보초를 세우면 1시간 동안 도둑쥐를 막아요.',
+    };
+  }
+
+  if (obstacleEvent === 'cat_nap') {
+    return {
+      title: '동전쥐가 늦게 돌아오고 있어요',
+      description: '아래에서 광고 보고 슈퍼쥐를 부르면 1시간 동안 고양이를 피해요.',
+    };
+  }
+
+  if (pendingCoins > 0) {
+    return {
+      title: '받을 복돈이 도착했어요',
+      description: '동전쥐에게 복돈을 받아 항아리를 채워요.',
+    };
+  }
+
+  return {
+    title: '시간이 지나면 복돈이 쌓여요',
+    description: '동전쥐가 돌아오면 복돈을 받고, 항아리가 가득 차면 광고 보고 보상을 받아요.',
+  };
 }
