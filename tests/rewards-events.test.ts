@@ -9,6 +9,7 @@ import {
 const now = new Date('2026-05-14T00:10:00.000Z').getTime();
 const baseState: RewardState = {
   obstacleEvent: null,
+  obstacleEventStartedAt: null,
   obstacleSafeUntil: null,
   lastClaimedAt: new Date(now - 10 * 60 * 1000).toISOString(),
 };
@@ -16,12 +17,20 @@ const baseState: RewardState = {
 const catState = resolveObstacleEventForTest(baseState, 'cat_nap', now);
 const thiefState = resolveObstacleEventForTest(baseState, 'coin_thief', now);
 
-assert.equal(getActiveObstacleEvent(catState), 'cat_nap');
-assert.equal(getActiveObstacleEvent(thiefState), 'coin_thief');
-assert.notEqual(getActiveObstacleEvent(catState), getActiveObstacleEvent(thiefState));
+assert.equal(getActiveObstacleEvent(catState, now), 'cat_nap');
+assert.equal(getActiveObstacleEvent(thiefState, now), 'coin_thief');
+assert.notEqual(getActiveObstacleEvent(catState, now), getActiveObstacleEvent(thiefState, now));
 
 assert.equal(getPendingCoins(baseState, now), 6);
 assert.equal(getPendingCoins(catState, now), 3);
 assert.equal(getPendingCoins(thiefState, now), 4);
+
+const expiredThiefState: RewardState = {
+  ...thiefState,
+  obstacleEventStartedAt: new Date(now - 31 * 60 * 1000).toISOString(),
+};
+
+assert.equal(getActiveObstacleEvent(expiredThiefState, now), null);
+assert.equal(getPendingCoins(expiredThiefState, now), 6);
 
 console.log('reward event tests passed');

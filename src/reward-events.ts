@@ -3,6 +3,7 @@ export type ObstacleEvent = 'cat_nap' | 'coin_thief';
 export type RewardState = {
   lastClaimedAt: string;
   obstacleEvent: ObstacleEvent | null;
+  obstacleEventStartedAt?: string | null;
   obstacleSafeUntil: string | null;
 };
 
@@ -11,29 +12,34 @@ const THIEF_COINS_PER_TRIP = 2;
 const NORMAL_COIN_DROP_INTERVAL_MS = 5 * 60 * 1000;
 const CAT_COIN_DROP_INTERVAL_MS = 8 * 60 * 1000;
 const MAX_ACCUMULATION_HOURS = 12;
+const OBSTACLE_EVENT_DURATION_MS = 30 * 60 * 1000;
 const OBSTACLE_EVENT_CHANCE = 0.25;
 
-export function getActiveObstacleEvent(state: RewardState) {
-  return isObstacleSafe(state) ? null : state.obstacleEvent;
+export function getActiveObstacleEvent(state: RewardState, now = Date.now()) {
+  if (isObstacleSafe(state, now) || isObstacleExpired(state, now)) {
+    return null;
+  }
+
+  return state.obstacleEvent;
 }
 
 export function getPendingCoins(state: RewardState, now = Date.now()) {
   const elapsedMs = now - new Date(state.lastClaimedAt).getTime();
   const maxElapsedMs = MAX_ACCUMULATION_HOURS * 60 * 60 * 1000;
   const elapsedForRewardMs = Math.min(elapsedMs, maxElapsedMs);
-  const trips = Math.floor(elapsedForRewardMs / getCoinDropIntervalMs(state));
-  return trips * getCoinsPerTrip(state);
+  const trips = Math.floor(elapsedForRewardMs / getCoinDropIntervalMs(state, now));
+  return trips * getCoinsPerTrip(state, now);
 }
 
 export function getNextCoinRemainingMs(state: RewardState, now = Date.now()) {
   const elapsedMs = now - new Date(state.lastClaimedAt).getTime();
-  const intervalMs = getCoinDropIntervalMs(state);
+  const intervalMs = getCoinDropIntervalMs(state, now);
   const remainder = elapsedMs % intervalMs;
   return remainder === 0 ? intervalMs : intervalMs - remainder;
 }
 
-export function getCoinDropIntervalMs(state: RewardState) {
-  return getActiveObstacleEvent(state) === 'cat_nap' ? CAT_COIN_DROP_INTERVAL_MS : NORMAL_COIN_DROP_INTERVAL_MS;
+export function getCoinDropIntervalMs(state: RewardState, now = Date.now()) {
+  return getActiveObstacleEvent(state, now) === 'cat_nap' ? CAT_COIN_DROP_INTERVAL_MS : NORMAL_COIN_DROP_INTERVAL_MS;
 }
 
 export function getHourlyCoins(state: RewardState) {
@@ -68,7 +74,7 @@ export function resolveObstacleEvent<T extends RewardState & { obstacleEventStar
   state: T,
   skipRandomActivation: boolean,
 ): T {
-  if (isObstacleSafe(state)) {
+  if (isObstacleSafe(state) || isObstacleExpired(state)) {
     return { ...state, obstacleEvent: null, obstacleEventStartedAt: null };
   }
 
@@ -87,6 +93,18 @@ export function resolveObstacleEvent<T extends RewardState & { obstacleEventStar
   };
 }
 
-function getCoinsPerTrip(state: RewardState) {
-  return getActiveObstacleEvent(state) === 'coin_thief' ? THIEF_COINS_PER_TRIP : COINS_PER_TRIP;
+function getCoinsPerTrip(state: RewardState, now = Date.now()) {
+  return getActiveObstacleEvent(state, now) === 'coin_thief' ? THIEF_COINS_PER_TRIP : COINS_PER_TRIP;
+}
+
+export function getMaxAccumulationHours() {
+  return MAX_ACCUMULATION_HOURS;
+}
+
+function isObstacleExpired(state: RewardState, now = Date.now()) {
+  if (state.obstacleEvent == null || state.obstacleEventStartedAt == null) {
+    return false;
+  }
+
+  return now - new Date(state.obstacleEventStartedAt).getTime() >= OBSTACLE_EVENT_DURATION_MS;
 }

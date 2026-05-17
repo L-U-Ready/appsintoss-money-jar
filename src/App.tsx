@@ -20,6 +20,7 @@ import {
   CONTACTS_VIRAL_MODULE_ID,
   FEED_AD_GROUP_ID,
   hasBannerAdGroupId,
+  hasContactsViralModuleId,
   hasFeedAdGroupId,
   hasRewardedAdGroupId,
   REWARDED_AD_GROUP_ID,
@@ -38,6 +39,7 @@ import {
   getNextCoinRemainingMs,
   getObstacleProtectionRemainingMinutes,
   getPendingCoins,
+  getRewardMaxAccumulationHours,
   getSuperMouseBonus,
   getTodayKey,
   grantReward,
@@ -63,8 +65,14 @@ export default function App() {
   const [toast, setToast] = useState<Toast | null>(null);
   const [goldenJarPreviewCoins, setGoldenJarPreviewCoins] = useState<number | null>(null);
   const [now, setNow] = useState(Date.now());
+  const loadedUserRef = useRef(false);
 
   useEffect(() => {
+    if (loadedUserRef.current) {
+      return;
+    }
+
+    loadedUserRef.current = true;
     getUserHash().then(async (userHash) => {
       setState(await loadRewardState(userHash));
     });
@@ -89,8 +97,7 @@ export default function App() {
       return 0;
     }
 
-    now;
-    return getPendingCoins(state);
+    return getPendingCoins(state, now);
   }, [state, now]);
 
   const nextCoinRemainingMs = useMemo(() => {
@@ -98,8 +105,7 @@ export default function App() {
       return 0;
     }
 
-    now;
-    return getNextCoinRemainingMs(state);
+    return getNextCoinRemainingMs(state, now);
   }, [state, now]);
 
   if (state == null) {
@@ -114,6 +120,7 @@ export default function App() {
 
   const progress = getJarProgress(state);
   const level = getCurrentLevel(state.coins);
+  const jarFull = state.coins >= state.jarGoal;
   const jarBroken = isJarBroken(state, now);
   const jarRepairReady = isJarRepairReady(state, now);
   const jarRepairRemainingMs = getJarRepairRemainingMs(state, now);
@@ -125,7 +132,7 @@ export default function App() {
     jarBroken,
     jarRepairReady,
     jarRepairRemainingMs,
-    jarFull: state.coins >= state.jarGoal,
+    jarFull,
     pendingCoins,
     obstacleEvent,
   });
@@ -165,7 +172,7 @@ export default function App() {
       return;
     }
 
-    const result = await claimAccumulatedCoins(state);
+    const result = await claimAccumulatedCoins(state, now);
     setState(result.state);
     setToast(
       result.claimed > 0
@@ -214,8 +221,8 @@ export default function App() {
     setState(result.state);
     setGoldenJarPreviewCoins(null);
     setToast({
-      title: `황금 동굴에서 ${formatCoin(coins)}`,
-      description: '동전쥐가 오늘의 보너스 복돈을 찾았어요.',
+      title: result.granted ? `황금 동굴에서 ${formatCoin(coins)}` : '항아리가 이미 가득 찼어요',
+      description: result.granted ? '동전쥐가 오늘의 보너스 복돈을 찾았어요.' : '먼저 항아리를 교체한 뒤 다시 받아주세요.',
     });
   };
 
@@ -234,7 +241,23 @@ export default function App() {
   };
 
   const inviteFriend = async () => {
+    if (!hasContactsViralModuleId()) {
+      setToast({
+        title: '공유 리워드 설정이 필요해요',
+        description: '.env에 VITE_CONTACTS_VIRAL_MODULE_ID를 설정하면 공유 보상이 연결돼요.',
+      });
+      return;
+    }
+
     const reward = await startFriendInvite(CONTACTS_VIRAL_MODULE_ID);
+    if (!reward.completed) {
+      setToast({
+        title: '공유 보상이 완료되지 않았어요',
+        description: '공유 완료 이벤트가 확인되면 보너스 복돈을 받을 수 있어요.',
+      });
+      return;
+    }
+
     const coins = Math.max(Number(reward.amount) || 300, 300);
     const result = await grantReward(state, {
       reason: 'friend_invite',
@@ -244,8 +267,12 @@ export default function App() {
 
     setState(result.state);
     setToast({
-      title: result.granted ? `공유 보너스 ${formatCoin(coins)}` : '오늘 공유 보상은 이미 받았어요',
-      description: reward.isMock ? '브라우저에서는 테스트 보상으로 처리했어요.' : '공유 완료 이벤트가 확인됐어요.',
+      title: result.granted ? `공유 보너스 ${formatCoin(coins)}` : '지금 받을 수 있는 공간이 없어요',
+      description: result.granted
+        ? reward.isMock
+          ? '브라우저에서는 테스트 보상으로 처리했어요.'
+          : '공유 완료 이벤트가 확인됐어요.'
+        : '먼저 항아리를 교체한 뒤 다시 받아주세요.',
     });
   };
 
@@ -349,7 +376,7 @@ export default function App() {
               <span className="mouseTail" />
               <span className="mouseCoin" />
             </div>
-            <div className="fallingCoin" style={{ animationDuration: `${getCoinDropIntervalMs(state)}ms` }} />
+            <div className="fallingCoin" style={{ animationDuration: `${getCoinDropIntervalMs(state, now)}ms` }} />
             <div className="jarNeck" />
             <div className="jarBody">
               <div className="jarFill" style={{ height: `${Math.max(progress, 8)}%` }} />
@@ -410,7 +437,7 @@ export default function App() {
           title="슈퍼 동전쥐"
           description={state.superMouseBonus > 0 ? `다음 수령에 ${formatCoin(state.superMouseBonus)} 추가` : '광고 보고 다음에 황금 동전을 가져와요'}
           badge="AD"
-          disabled={busyAction != null || state.superMouseBonus > 0}
+          disabled={busyAction != null || state.superMouseBonus > 0 || jarFull}
           loading={busyAction === 'double'}
           onClick={() => runAction('double', summonSuperMouseWithAd)}
         />
@@ -425,7 +452,7 @@ export default function App() {
                 : '보너스 복돈 먼저 찾기'
           }
           badge="AD"
-          disabled={busyAction != null || state.openedGoldenJarToday}
+          disabled={busyAction != null || state.openedGoldenJarToday || jarFull}
           loading={busyAction === 'golden'}
           onClick={() => runAction('golden', openGoldenJar)}
         />
@@ -473,13 +500,13 @@ export default function App() {
                 ? jarRepairReady
                   ? '새 항아리로 바로 바꿀 수 있어요.'
                   : `기다리거나 광고를 보면 바로 새 항아리를 받아요.`
-                : state.coins >= state.jarGoal
+                : jarFull
                   ? `광고를 끝까지 보면 ${JAR_COMPLETION_REWARD_WON}원 보상을 받고 새 항아리로 다시 시작해요.`
                   : `${formatCoin(state.jarGoal)}을 모으면 광고 보고 ${JAR_COMPLETION_REWARD_WON}원 보상을 받을 수 있어요. ${jarCycleRemaining}번 뒤 항아리가 깨져요.`}
             </p>
           </div>
         </div>
-        <Button size="medium" disabled={busyAction != null || (!jarBroken && state.coins < state.jarGoal)} onClick={() => runAction('complete', finishJar)}>
+        <Button size="medium" disabled={busyAction != null || (!jarBroken && !jarFull)} onClick={() => runAction('complete', finishJar)}>
           {jarBroken ? (jarRepairReady ? '새 항아리 받기' : '광고 보고 바로 받기') : '광고 보고 3원 받고 교체'}
         </Button>
       </section>
@@ -855,6 +882,6 @@ function getHeroGuide({
 
   return {
     title: '시간이 지나면 복돈이 쌓여요',
-    description: '동전쥐가 돌아오면 복돈을 받고, 항아리가 가득 차면 광고 보고 보상을 받아요.',
+    description: `동전쥐가 돌아오면 복돈을 받고, 최대 ${getRewardMaxAccumulationHours()}시간까지 쌓여요.`,
   };
 }

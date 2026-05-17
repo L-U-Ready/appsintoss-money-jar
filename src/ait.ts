@@ -25,13 +25,14 @@ type ContactsViralEvent = {
 const DEV_USER_HASH_KEY = 'money-jar:dev-user-hash';
 const SDK_TIMEOUT_MS = 1200;
 let tossAdsInitializePromise: Promise<boolean> | null = null;
+let frameworkPromise: Promise<Record<string, any> | null> | null = null;
 
 async function loadFramework(): Promise<Record<string, any> | null> {
-  try {
-    return await import('@apps-in-toss/web-framework');
-  } catch {
-    return null;
+  if (frameworkPromise == null) {
+    frameworkPromise = import('@apps-in-toss/web-framework').catch(() => null);
   }
+
+  return frameworkPromise;
 }
 
 function getOrCreateDevUserHash() {
@@ -40,7 +41,7 @@ function getOrCreateDevUserHash() {
     return saved;
   }
 
-  const hash = `local-${crypto.randomUUID()}`;
+  const hash = `local-${createId()}`;
   localStorage.setItem(DEV_USER_HASH_KEY, hash);
   return hash;
 }
@@ -74,8 +75,7 @@ export async function showRewardedAd(adGroupId: string) {
     loadFullScreenAd.isSupported?.() === false ||
     showFullScreenAd.isSupported?.() === false
   ) {
-    await wait(700);
-    return { earned: true, isMock: true };
+    return getMockRewardedAdResult();
   }
 
   const loaded = await withTimeout(new Promise<void>((resolve, reject) => {
@@ -95,7 +95,7 @@ export async function showRewardedAd(adGroupId: string) {
   );
 
   if (!loaded) {
-    return { earned: true, isMock: true };
+    return getMockRewardedAdResult();
   }
 
   return withTimeout(new Promise<{ earned: boolean; isMock: boolean }>((resolve, reject) => {
@@ -117,7 +117,7 @@ export async function showRewardedAd(adGroupId: string) {
         reject(error);
       },
     });
-  }), SDK_TIMEOUT_MS * 2).catch(() => ({ earned: true, isMock: true }));
+  }), SDK_TIMEOUT_MS * 2).catch(getMockRewardedAdResult);
 }
 
 export async function startFriendInvite(moduleId: string) {
@@ -125,11 +125,15 @@ export async function startFriendInvite(moduleId: string) {
   const contactsViral = framework?.contactsViral;
 
   if (typeof contactsViral !== 'function') {
-    await wait(500);
-    return { amount: 300, unit: 'bokdon', isMock: true };
+    if (import.meta.env.DEV) {
+      await wait(500);
+      return { amount: 300, unit: 'bokdon', isMock: true, completed: true };
+    }
+
+    return { amount: 0, unit: 'bokdon', isMock: false, completed: false };
   }
 
-  return withTimeout(new Promise<{ amount: number; unit: string; isMock: boolean }>((resolve, reject) => {
+  return withTimeout(new Promise<{ amount: number; unit: string; isMock: boolean; completed: boolean }>((resolve, reject) => {
     const unregister = contactsViral({
       options: { moduleId },
       onEvent: (event: ContactsViralEvent) => {
@@ -139,6 +143,7 @@ export async function startFriendInvite(moduleId: string) {
             amount: event.data.rewardAmount,
             unit: event.data.rewardUnit,
             isMock: false,
+            completed: true,
           });
         }
       },
@@ -147,7 +152,13 @@ export async function startFriendInvite(moduleId: string) {
         reject(error);
       },
     });
-  }), SDK_TIMEOUT_MS).catch(() => ({ amount: 300, unit: 'bokdon', isMock: true }));
+  }), SDK_TIMEOUT_MS).catch(() => {
+    if (import.meta.env.DEV) {
+      return { amount: 300, unit: 'bokdon', isMock: true, completed: true };
+    }
+
+    return { amount: 0, unit: 'bokdon', isMock: false, completed: false };
+  });
 }
 
 type BannerAdOptions = {
@@ -211,6 +222,18 @@ function wait(ms: number) {
   return new Promise((resolve) => {
     window.setTimeout(resolve, ms);
   });
+}
+
+function getMockRewardedAdResult() {
+  if (import.meta.env.DEV) {
+    return wait(700).then(() => ({ earned: true, isMock: true }));
+  }
+
+  return { earned: false, isMock: false };
+}
+
+function createId() {
+  return crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number) {
