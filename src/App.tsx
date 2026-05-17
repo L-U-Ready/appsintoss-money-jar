@@ -59,6 +59,13 @@ type Toast = {
   description: string;
 };
 
+type RewardEvent = {
+  type: 'super' | 'golden' | 'exchange';
+  title: string;
+  description: string;
+  amount?: number;
+};
+
 export default function App() {
   const [state, setState] = useState<RewardState | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -67,6 +74,7 @@ export default function App() {
   const [goldenCaveOpen, setGoldenCaveOpen] = useState(false);
   const [goldenCaveSearching, setGoldenCaveSearching] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [rewardEvent, setRewardEvent] = useState<RewardEvent | null>(null);
   const [now, setNow] = useState(Date.now());
   const loadedUserRef = useRef(false);
 
@@ -205,6 +213,12 @@ export default function App() {
 
     const next = await summonSuperMouse(state);
     setState(next);
+    setRewardEvent({
+      type: 'super',
+      title: '슈퍼 동전쥐가 나타났어요',
+      description: `다음에 슈퍼 동전쥐가 황금 코인 ${formatCoin(getSuperMouseBonus())}을 가져올 거예요.`,
+      amount: getSuperMouseBonus(),
+    });
     setToast({
       title: '슈퍼 동전쥐를 불렀어요',
       description: `다음에 받을 때 황금 동전 ${formatCoin(getSuperMouseBonus())}이 함께 와요.`,
@@ -245,6 +259,14 @@ export default function App() {
     setState(result.state);
     setGoldenJarPreviewCoins(null);
     setGoldenCaveOpen(false);
+    if (result.granted) {
+      setRewardEvent({
+        type: 'golden',
+        title: '황금 동굴 탐색 완료',
+        description: `동전쥐가 황금 동굴에서 ${formatCoin(coins)}을 찾아왔어요.`,
+        amount: coins,
+      });
+    }
     setToast({
       title: result.granted ? `황금 동굴에서 ${formatCoin(coins)}` : '항아리가 이미 가득 찼어요',
       description: result.granted ? '동전쥐가 오늘의 보너스 복돈을 찾았어요.' : '먼저 항아리를 교체한 뒤 다시 받아주세요.',
@@ -334,6 +356,13 @@ export default function App() {
 
     const result = await completeJar(state);
     setState(result.state);
+    if (result.completed) {
+      setRewardEvent({
+        type: 'exchange',
+        title: '항아리를 비웠어요',
+        description: '토스 포인트 지급 대상이 되었고 새 항아리로 다시 모을 수 있어요.',
+      });
+    }
     setToast({
       title: result.completed ? '토스 포인트 지급 대상이 되었어요' : '아직 항아리가 덜 찼어요',
       description: result.jarBroke
@@ -602,7 +631,7 @@ export default function App() {
                 <strong>{formatCoin(goldenJarPreviewCoins ?? 0)}을 발견했어요</strong>
                 <p>광고를 끝까지 보면 발견한 복돈을 항아리에 담을 수 있어요.</p>
                 <Button size="large" disabled={busyAction != null} onClick={() => runAction('golden', claimGoldenJarWithAd)}>
-                  광고 보고 받기
+                  광고 보고 {formatCoin(goldenJarPreviewCoins ?? 0)} 받기
                 </Button>
               </>
             )}
@@ -613,14 +642,19 @@ export default function App() {
       {guideOpen ? (
         <Modal title="돈항아리 가이드" onClose={() => setGuideOpen(false)}>
           <div className="guideList">
-            <GuideItem title="복돈 모으기" description={`동전쥐가 5분마다 복돈을 가져와요. 최대 ${getRewardMaxAccumulationHours()}시간까지 쌓여요.`} />
-            <GuideItem title="슈퍼 동전쥐" description={`광고를 보면 다음 수령 때 황금 동전 ${formatCoin(getSuperMouseBonus())}이 함께 와요.`} />
-            <GuideItem title="황금 동굴" description="먼저 동굴을 탐색해 발견한 복돈을 확인하고, 광고를 보면 받을 수 있어요." />
-            <GuideItem title="방해 이벤트" description="고양이는 시간을 늦추고 도둑쥐는 다음 복돈을 줄여요. 광고를 보면 1시간 동안 막을 수 있어요." />
-            <GuideItem title="토스 포인트" description="항아리를 가득 채운 뒤 광고 보고 항아리를 비우면 토스 포인트 지급 대상이 돼요." />
-            <GuideItem title="일주일 방문 미션" description="버튼을 누르는 미션이 아니에요. 앱에 들어오면 자동으로 방문일이 기록돼요." />
+            <GuideItem visual="mouse" title="동전쥐" description={`5분마다 복돈을 가져와요. 최대 ${getRewardMaxAccumulationHours()}시간까지 쌓여요.`} />
+            <GuideItem visual="super" title="슈퍼 동전쥐" description={`광고를 보면 다음 수령 때 황금 코인 ${formatCoin(getSuperMouseBonus())}이 함께 와요.`} />
+            <GuideItem visual="cave" title="황금 동굴" description="먼저 동굴을 탐색해 발견한 복돈을 확인하고, 광고를 보면 받을 수 있어요." />
+            <GuideItem visual="cat" title="고양이 낮잠" description="고양이가 길목에 있으면 동전쥐가 8분 뒤에 돌아와요. 광고로 1시간 동안 피할 수 있어요." />
+            <GuideItem visual="thief" title="도둑쥐" description="도둑쥐가 나타나면 다음 복돈이 줄어요. 광고로 보초를 세우면 1시간 동안 막아요." />
+            <GuideItem visual="point" title="토스 포인트" description="항아리를 가득 채운 뒤 광고 보고 항아리를 비우면 토스 포인트 지급 대상이 돼요." />
+            <GuideItem visual="calendar" title="일주일 방문 미션" description="버튼을 누르는 미션이 아니에요. 앱에 들어오면 자동으로 방문일이 기록돼요." />
           </div>
         </Modal>
+      ) : null}
+
+      {rewardEvent != null ? (
+        <RewardEventModal event={rewardEvent} onClose={() => setRewardEvent(null)} />
       ) : null}
     </main>
   );
@@ -807,11 +841,42 @@ function Modal({
   );
 }
 
-function GuideItem({ title, description }: { title: string; description: string }) {
+function RewardEventModal({ event, onClose }: { event: RewardEvent; onClose: () => void }) {
+  return (
+    <Modal title={event.title} onClose={onClose}>
+      <div className={`rewardEvent rewardEvent--${event.type}`}>
+        <div className="rewardStage" aria-hidden="true">
+          <span className="rewardMouse" />
+          <span className="rewardCoin" />
+        </div>
+        {event.amount != null ? <strong>{formatCoin(event.amount)}</strong> : null}
+        <p>{event.description}</p>
+        <Button size="large" onClick={onClose}>
+          확인
+        </Button>
+      </div>
+    </Modal>
+  );
+}
+
+function GuideItem({
+  visual,
+  title,
+  description,
+}: {
+  visual: 'mouse' | 'super' | 'cave' | 'cat' | 'thief' | 'point' | 'calendar';
+  title: string;
+  description: string;
+}) {
   return (
     <article className="guideItem">
-      <strong>{title}</strong>
-      <p>{description}</p>
+      <div className={`guideVisual guideVisual--${visual}`} aria-hidden="true">
+        <span />
+      </div>
+      <div>
+        <strong>{title}</strong>
+        <p>{description}</p>
+      </div>
     </article>
   );
 }

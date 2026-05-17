@@ -968,18 +968,19 @@ h1 {
 
 .caveMotion {
   position: relative;
-  display: flex;
-  justify-content: center;
-  gap: 9px;
+  display: block;
   height: 82px;
-  padding-top: 18px;
   margin-bottom: 4px;
   overflow: hidden;
-  background: linear-gradient(180deg, #fff8e7, #fff0cf);
+  background:
+    radial-gradient(circle at 72% 62%, rgba(43, 33, 24, 0.92) 0 20px, transparent 21px),
+    linear-gradient(180deg, #fff8e7, #fff0cf);
   border-radius: 8px;
 }
 
 .caveMotion span {
+  position: absolute;
+  bottom: 18px;
   width: 30px;
   height: 30px;
   background:
@@ -987,15 +988,28 @@ h1 {
     radial-gradient(circle at 50% 50%, #ffd666 0 44%, #f08c00 45% 70%, #b86b00 71%);
   border: 3px solid #c97900;
   border-radius: 999px;
-  animation: caveCoin 1s ease-in-out infinite;
+  animation: caveCoin 1.2s ease-in-out infinite;
+}
+
+.caveMotion span:first-child {
+  left: 42px;
+}
+
+.caveMotion span:nth-child(2) {
+  left: 78px;
+}
+
+.caveMotion span:nth-child(3) {
+  width: 42px;
+  height: 28px;
+  background: linear-gradient(145deg, #f4ddc4, #c9966c);
+  border-color: #8b5e2f;
+  border-radius: 999px 999px 999px 12px;
+  animation: caveMouseRun 1.2s ease-in-out infinite;
 }
 
 .caveMotion span:nth-child(2) {
   animation-delay: 120ms;
-}
-
-.caveMotion span:nth-child(3) {
-  animation-delay: 240ms;
 }
 
 .guideList {
@@ -1004,6 +1018,10 @@ h1 {
 }
 
 .guideItem {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
   padding: 12px;
   text-align: left;
   background: #fff8e7;
@@ -1022,6 +1040,128 @@ h1 {
   color: #6b4b24;
 }
 
+.guideVisual {
+  display: grid;
+  width: 56px;
+  height: 48px;
+  place-items: center;
+  background: #fff0cf;
+  border-radius: 8px;
+}
+
+.guideVisual span,
+.rewardMouse {
+  position: relative;
+  display: block;
+  width: 38px;
+  height: 25px;
+  background: linear-gradient(145deg, #f4ddc4, #c9966c);
+  border: 3px solid #8b5e2f;
+  border-radius: 999px 999px 999px 12px;
+}
+
+.guideVisual span::before,
+.guideVisual span::after {
+  position: absolute;
+  content: "";
+}
+
+.guideVisual--super span {
+  box-shadow: 0 -8px 0 -2px #ffd666;
+}
+
+.guideVisual--cave span {
+  width: 42px;
+  height: 30px;
+  background: #5c4033;
+  border-color: #2b2118;
+  border-radius: 18px 18px 8px 8px;
+}
+
+.guideVisual--cat span {
+  background: #f0b36f;
+  border-color: #a56631;
+  border-radius: 999px 999px 14px 14px;
+}
+
+.guideVisual--thief span {
+  background: #7a5a42;
+  border-color: #4d3526;
+}
+
+.guideVisual--point span,
+.guideVisual--calendar span {
+  width: 28px;
+  height: 28px;
+  background: #ffffff;
+  border-color: #f08c00;
+  border-radius: 8px;
+}
+
+.guideVisual--point span::before {
+  inset: 7px;
+  border: 3px solid #f08c00;
+  border-radius: 999px;
+}
+
+.guideVisual--calendar span::before {
+  right: 5px;
+  bottom: 6px;
+  left: 5px;
+  height: 4px;
+  background: #f08c00;
+  border-radius: 999px;
+}
+
+.rewardEvent {
+  display: grid;
+  gap: 10px;
+  text-align: center;
+}
+
+.rewardStage {
+  position: relative;
+  height: 104px;
+  overflow: hidden;
+  background: linear-gradient(180deg, #fff8e7, #fff0cf);
+  border-radius: 8px;
+}
+
+.rewardMouse {
+  position: absolute;
+  right: 72px;
+  bottom: 24px;
+  animation: rewardMousePop 1.2s ease-in-out infinite;
+}
+
+.rewardEvent--super .rewardMouse {
+  box-shadow: 0 -10px 0 -2px #ffd666;
+}
+
+.rewardCoin {
+  position: absolute;
+  right: 58px;
+  bottom: 42px;
+  width: 28px;
+  height: 28px;
+  background:
+    radial-gradient(circle at 35% 30%, #fff8c7 0 18%, transparent 19%),
+    radial-gradient(circle at 50% 50%, #ffd666 0 44%, #f08c00 45% 70%, #b86b00 71%);
+  border: 3px solid #c97900;
+  border-radius: 999px;
+  animation: caveCoin 1.2s ease-in-out infinite;
+}
+
+.rewardEvent strong {
+  font-size: 22px;
+}
+
+.rewardEvent p {
+  font-size: 14px;
+  line-height: 1.45;
+  color: #6b7684;
+}
+
 @keyframes caveCoin {
   0%,
   100% {
@@ -1030,6 +1170,28 @@ h1 {
 
   50% {
     transform: translateY(-6px) rotate(14deg);
+  }
+}
+
+@keyframes caveMouseRun {
+  0%,
+  100% {
+    transform: translateX(-28px);
+  }
+
+  50% {
+    transform: translateX(42px);
+  }
+}
+
+@keyframes rewardMousePop {
+  0%,
+  100% {
+    transform: translateY(4px);
+  }
+
+  50% {
+    transform: translateY(-4px);
   }
 }
 

@@ -23,7 +23,8 @@ type ContactsViralEvent = {
 };
 
 const DEV_USER_HASH_KEY = 'money-jar:dev-user-hash';
-const SDK_TIMEOUT_MS = 1200;
+const SDK_TIMEOUT_MS = 8000;
+const AD_SHOW_TIMEOUT_MS = 60_000;
 let tossAdsInitializePromise: Promise<boolean> | null = null;
 let frameworkPromise: Promise<Record<string, any> | null> | null = null;
 
@@ -119,7 +120,7 @@ export async function showRewardedAd(adGroupId: string) {
         reject(error);
       },
     });
-  }), SDK_TIMEOUT_MS * 2).catch(getMockRewardedAdResult);
+  }), AD_SHOW_TIMEOUT_MS).catch(getMockRewardedAdResult);
 }
 
 export async function startFriendInvite(moduleId: string) {
