@@ -1,3 +1,9 @@
+import {
+  createConversionEventLogParams,
+  type ConversionEventName,
+  type ConversionEventPayload,
+} from './conversion-events';
+
 type AnonymousKeyResult =
   | { type: 'HASH'; hash: string }
   | 'INVALID_CATEGORY'
@@ -21,6 +27,11 @@ type ContactsViralEvent = {
     rewardUnit: string;
   };
 };
+
+type NotificationAgreementEvent =
+  | { type: 'newAgreement' }
+  | { type: 'alreadyAgreed' }
+  | { type: 'agreementRejected' };
 
 const DEV_USER_HASH_KEY = 'money-jar:dev-user-hash';
 const SDK_TIMEOUT_MS = 8000;
@@ -63,6 +74,20 @@ export async function getUserHash() {
   }
 
   return getOrCreateDevUserHash();
+}
+
+export async function trackConversionEvent(
+  eventName: ConversionEventName,
+  params: ConversionEventPayload = {},
+) {
+  const framework = await loadFramework();
+  const eventLog = framework?.eventLog;
+
+  if (typeof eventLog !== 'function') {
+    return;
+  }
+
+  await Promise.resolve(eventLog(createConversionEventLogParams(eventName, params))).catch(() => undefined);
 }
 
 export async function showRewardedAd(adGroupId: string) {
@@ -161,6 +186,39 @@ export async function startFriendInvite(moduleId: string) {
     }
 
     return { amount: 0, unit: 'bokdon', isMock: false, completed: false };
+  });
+}
+
+export async function requestRewardNotificationAgreement(templateCode: string) {
+  const framework = await loadFramework();
+  const requestNotificationAgreement = framework?.requestNotificationAgreement;
+
+  if (templateCode.trim().length === 0 || typeof requestNotificationAgreement !== 'function') {
+    return { status: 'unavailable' as const };
+  }
+
+  let unregister: (() => void) | undefined;
+
+  return withTimeout(new Promise<{ status: 'new_agreement' | 'already_agreed' | 'rejected' }>((resolve, reject) => {
+    unregister = requestNotificationAgreement({
+      options: { templateCode },
+      onEvent: (event: NotificationAgreementEvent) => {
+        unregister?.();
+        if (event.type === 'agreementRejected') {
+          resolve({ status: 'rejected' });
+          return;
+        }
+
+        resolve({ status: event.type === 'alreadyAgreed' ? 'already_agreed' : 'new_agreement' });
+      },
+      onError: (error: unknown) => {
+        unregister?.();
+        reject(error);
+      },
+    });
+  }), SDK_TIMEOUT_MS * 3).catch(() => {
+    unregister?.();
+    return { status: 'unavailable' as const };
   });
 }
 

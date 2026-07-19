@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 5174",
-    "test": "sucrase-node tests/rewards-events.test.ts",
+    "test": "sucrase-node tests/rewards-events.test.ts && sucrase-node tests/conversion-events.test.ts && sucrase-node tests/rewards-check-in.test.ts",
     "build": "tsc -b && vite build",
     "preview": "vite preview --host 0.0.0.0"
   },

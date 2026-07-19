@@ -1,5 +1,10 @@
 import { getPersistedValue, setPersistedValue } from './storage';
 import {
+  getDailyCheckInRewardAmount,
+  getNextCheckInBonusLabel,
+  isDailyCheckInAvailable,
+} from './check-in';
+import {
   getActiveObstacleEvent,
   getCoinDropIntervalMs as getObstacleCoinDropIntervalMs,
   getHourlyCoins as getObstacleHourlyCoins,
@@ -18,7 +23,8 @@ export type RewardReason =
   | 'golden_jar'
   | 'obstacle_event'
   | 'friend_invite'
-  | 'jar_completed';
+  | 'jar_completed'
+  | 'daily_check_in';
 
 export type RewardLedgerItem = {
   id: string;
@@ -42,6 +48,7 @@ export type RewardState = {
   jarBrokenUntil: string | null;
   streak: number;
   lastVisitDate: string | null;
+  lastCheckInDate: string | null;
   lastClaimedAt: string;
   obstacleSafeUntil: string | null;
   superMouseBonus: number;
@@ -89,6 +96,7 @@ export function createInitialState(userHash: string): RewardState {
     jarBrokenUntil: null,
     streak: 1,
     lastVisitDate: getTodayKey(),
+    lastCheckInDate: null,
     lastClaimedAt: new Date().toISOString(),
     obstacleSafeUntil: null,
     superMouseBonus: 0,
@@ -122,6 +130,7 @@ export async function loadRewardState(userHash: string): Promise<RewardState> {
     jarBrokenUntil: saved.jarBrokenUntil ?? null,
     streak: getNextStreak(saved.lastVisitDate ?? null, saved.streak ?? 1),
     lastVisitDate: today,
+    lastCheckInDate: saved.lastCheckInDate ?? null,
     lastClaimedAt: saved.lastClaimedAt ?? new Date().toISOString(),
     obstacleSafeUntil:
       saved.obstacleSafeUntil ?? saved.steadyUntil ?? saved.catSafeUntil ?? saved.boostUntil ?? null,
@@ -141,6 +150,7 @@ export async function loadRewardState(userHash: string): Promise<RewardState> {
   if (
     next.lastVisitDate !== saved.lastVisitDate ||
     next.streak !== saved.streak ||
+    next.lastCheckInDate !== saved.lastCheckInDate ||
     next.obstacleEvent !== saved.obstacleEvent ||
     next.obstacleEventStartedAt !== saved.obstacleEventStartedAt ||
     next.obstacleSafeUntil !== saved.obstacleSafeUntil
@@ -186,6 +196,31 @@ export async function grantReward(
 
   await saveRewardState(next);
   return { state: next, granted: true };
+}
+
+export async function claimDailyCheckIn(state: RewardState, today = getTodayKey()) {
+  if (!isDailyCheckInAvailable(state, today)) {
+    return { state, checkedIn: false, amount: 0 };
+  }
+
+  const amount = getDailyCheckInRewardAmount(state.streak);
+  const result = await grantReward(state, {
+    reason: 'daily_check_in',
+    rewardKey: `${today}:daily_check_in`,
+    amount,
+  });
+
+  if (!result.granted) {
+    return { state, checkedIn: false, amount: 0 };
+  }
+
+  const next: RewardState = {
+    ...result.state,
+    lastCheckInDate: today,
+  };
+
+  await saveRewardState(next);
+  return { state: next, checkedIn: true, amount: result.state.coins - state.coins };
 }
 
 export async function claimAccumulatedCoins(state: RewardState, now = Date.now()) {
@@ -377,6 +412,8 @@ export function getJarCycleRemaining(completedJars: number) {
 export function getRewardMaxAccumulationHours() {
   return getMaxAccumulationHours();
 }
+
+export { getDailyCheckInRewardAmount, getNextCheckInBonusLabel, isDailyCheckInAvailable };
 
 export function getTodayKey() {
   return new Intl.DateTimeFormat('en-CA', {

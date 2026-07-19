@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BadgeCheck,
+  BellRing,
   CalendarCheck,
   Cat,
   Coins,
@@ -16,7 +17,14 @@ import {
   Zap,
 } from 'lucide-react';
 import { Button } from '@toss/tds-mobile';
-import { attachBannerAd, getUserHash, showRewardedAd, startFriendInvite } from './ait';
+import {
+  attachBannerAd,
+  getUserHash,
+  requestRewardNotificationAgreement,
+  showRewardedAd,
+  startFriendInvite,
+  trackConversionEvent,
+} from './ait';
 import {
   BANNER_AD_GROUP_ID,
   CONTACTS_VIRAL_MODULE_ID,
@@ -24,11 +32,15 @@ import {
   hasBannerAdGroupId,
   hasContactsViralModuleId,
   hasFeedAdGroupId,
+  hasNotificationTemplateCode,
   hasRewardedAdGroupId,
+  NOTIFICATION_TEMPLATE_CODE,
   REWARDED_AD_GROUP_ID,
 } from './config';
+import { getJarProgressReachedEventKey, getJarProgressReachedStorageKey } from './conversion-events';
 import {
   claimAccumulatedCoins,
+  claimDailyCheckIn,
   clearObstacleEvent,
   completeJar,
   getCoinDropIntervalMs,
@@ -36,17 +48,20 @@ import {
   getCurrentObstacleEvent,
   getGoldenJarCoins,
   getJarProgress,
+  getDailyCheckInRewardAmount,
   getJarCycleRemaining,
   getJarRepairRemainingMs,
   getNextCoinRemainingMs,
   getObstacleProtectionRemainingMinutes,
   getPendingCoins,
   getRewardMaxAccumulationHours,
+  getNextCheckInBonusLabel,
   getSuperMouseBonus,
   getTodayKey,
   grantReward,
   isJarBroken,
   isJarRepairReady,
+  isDailyCheckInAvailable,
   isObstacleProtectionActive,
   loadRewardState,
   repairJar,
@@ -77,6 +92,7 @@ export default function App() {
   const [rewardEvent, setRewardEvent] = useState<RewardEvent | null>(null);
   const [now, setNow] = useState(Date.now());
   const loadedUserRef = useRef(false);
+  const trackedJarProgressReachedRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (loadedUserRef.current) {
@@ -116,6 +132,31 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [goldenCaveOpen, goldenCaveSearching]);
 
+  useEffect(() => {
+    if (state == null) {
+      return;
+    }
+
+    const eventKey = getJarProgressReachedEventKey(state);
+    if (eventKey == null || trackedJarProgressReachedRef.current === eventKey) {
+      return;
+    }
+
+    const storageKey = getJarProgressReachedStorageKey(state.userHash);
+    if (localStorage.getItem(storageKey) === eventKey) {
+      trackedJarProgressReachedRef.current = eventKey;
+      return;
+    }
+
+    trackedJarProgressReachedRef.current = eventKey;
+    localStorage.setItem(storageKey, eventKey);
+    void trackConversionEvent('jar_progress_reached_1000', {
+      coins: state.coins,
+      jarGoal: state.jarGoal,
+      completedJars: state.completedJars,
+    });
+  }, [state]);
+
   const pendingCoins = useMemo(() => {
     if (state == null) {
       return 0;
@@ -149,6 +190,9 @@ export default function App() {
   const jarRepairReady = isJarRepairReady(state, now);
   const jarRepairRemainingMs = getJarRepairRemainingMs(state, now);
   const jarCycleRemaining = getJarCycleRemaining(state.completedJars);
+  const todayKey = getTodayKey();
+  const checkInAvailable = isDailyCheckInAvailable(state, todayKey);
+  const checkInRewardAmount = getDailyCheckInRewardAmount(state.streak);
   const obstacleEvent = getCurrentObstacleEvent(state);
   const obstacleProtectionActive = isObstacleProtectionActive(state);
   const obstacleCopy = getObstacleCopy(obstacleEvent, obstacleProtectionActive, state);
@@ -206,7 +250,7 @@ export default function App() {
   };
 
   const summonSuperMouseWithAd = async () => {
-    const ad = await playRewardedAd();
+    const ad = await playRewardedAd('super_mouse');
     if (!ad) {
       return;
     }
@@ -244,7 +288,7 @@ export default function App() {
       return;
     }
 
-    const ad = await playRewardedAd();
+    const ad = await playRewardedAd('golden_jar');
     if (!ad) {
       return;
     }
@@ -274,7 +318,7 @@ export default function App() {
   };
 
   const clearObstacleWithAd = async () => {
-    const ad = await playRewardedAd();
+    const ad = await playRewardedAd('obstacle_clear');
     if (!ad) {
       return;
     }
@@ -323,10 +367,67 @@ export default function App() {
     });
   };
 
+  const claimCheckIn = async () => {
+    if (jarFull) {
+      setToast({
+        title: '항아리가 이미 가득 찼어요',
+        description: '먼저 항아리를 교체한 뒤 출석 보상을 받아주세요.',
+      });
+      return;
+    }
+
+    const result = await claimDailyCheckIn(state, todayKey);
+    setState(result.state);
+    setToast(
+      result.checkedIn
+        ? {
+            title: `출석 복돈 ${formatCoin(result.amount)}을 받았어요`,
+            description: `${state.streak}일 연속 방문 중이에요. ${getNextCheckInBonusLabel(state.streak)}가 기다려요.`,
+          }
+        : {
+            title: '오늘 출석 보상을 이미 받았어요',
+            description: '내일 다시 복돈을 받을 수 있어요.',
+          },
+    );
+
+  };
+
+  const requestNotifications = async () => {
+    if (!hasNotificationTemplateCode()) {
+      setToast({
+        title: '알림 템플릿 설정이 필요해요',
+        description: '.env에 VITE_NOTIFICATION_TEMPLATE_CODE를 설정하면 알림 동의가 연결돼요.',
+      });
+      return;
+    }
+
+    const result = await requestRewardNotificationAgreement(NOTIFICATION_TEMPLATE_CODE);
+    if (result.status === 'unavailable') {
+      setToast({
+        title: '알림을 연결하지 못했어요',
+        description: '토스앱에서 다시 시도해 주세요.',
+      });
+      return;
+    }
+
+    if (result.status === 'rejected') {
+      setToast({
+        title: '알림을 끌게요',
+        description: '필요할 때 다시 알림 받기를 눌러주세요.',
+      });
+      return;
+    }
+
+    setToast({
+      title: result.status === 'already_agreed' ? '이미 알림을 받고 있어요' : '복돈 알림을 켰어요',
+      description: '받을 복돈이 생기면 다시 방문하기 쉬워져요.',
+    });
+  };
+
   const finishJar = async () => {
     if (jarBroken) {
       if (!jarRepairReady) {
-        const ad = await playRewardedAd();
+        const ad = await playRewardedAd('jar_repair');
         if (!ad) {
           return;
         }
@@ -349,12 +450,27 @@ export default function App() {
       return;
     }
 
-    const ad = await playRewardedAd();
+    await trackConversionEvent('reward_claim_started', {
+      coins: state.coins,
+      jarGoal: state.jarGoal,
+      completedJars: state.completedJars,
+    });
+
+    const ad = await playRewardedAd('jar_completion');
     if (!ad) {
       return;
     }
 
     const result = await completeJar(state);
+    if (result.completed) {
+      await trackConversionEvent('reward_claim_completed', {
+        coins: state.coins,
+        jarGoal: state.jarGoal,
+        completedJars: state.completedJars + 1,
+        jarBroke: result.jarBroke === true,
+      });
+    }
+
     setState(result.state);
     if (result.completed) {
       setRewardEvent({
@@ -373,7 +489,7 @@ export default function App() {
     });
   };
 
-  const playRewardedAd = async () => {
+  const playRewardedAd = async (placement: string) => {
     if (!hasRewardedAdGroupId()) {
       setToast({
         title: '광고 그룹 ID가 필요해요',
@@ -381,6 +497,11 @@ export default function App() {
       });
       return false;
     }
+
+    await trackConversionEvent('ad_watch_for_reward_started', {
+      placement,
+      adGroupId: REWARDED_AD_GROUP_ID,
+    });
 
     const ad = await showRewardedAd(REWARDED_AD_GROUP_ID);
     if (!ad.earned) {
@@ -390,6 +511,12 @@ export default function App() {
       });
       return false;
     }
+
+    await trackConversionEvent('ad_watch_for_reward_completed', {
+      placement,
+      adGroupId: REWARDED_AD_GROUP_ID,
+      isMock: ad.isMock,
+    });
 
     return true;
   };
@@ -538,12 +665,25 @@ export default function App() {
         />
         <MissionRow
           icon={<CalendarCheck size={22} />}
-          title="일주일 방문 미션"
-          description={`앱에 들어오면 자동 출석돼요. ${state.streak}일 연속 방문 중이에요`}
-          actionLabel="자동"
-          disabled
+          title="오늘 출석 보상"
+          description={
+            checkInAvailable
+              ? `${state.streak}일 연속 · 지금 ${formatCoin(checkInRewardAmount)} 받기`
+              : `${state.streak}일 연속 방문 완료 · ${getNextCheckInBonusLabel(state.streak)}`
+          }
+          actionLabel={checkInAvailable ? '받기' : '완료'}
+          disabled={!checkInAvailable || busyAction != null || jarFull}
+          loading={busyAction === 'checkin'}
+          onClick={() => runAction('checkin', claimCheckIn)}
+        />
+        <MissionRow
+          icon={<BellRing size={22} />}
+          title="복돈 알림 받기"
+          description="받을 복돈이 생기면 다시 오기 쉽게 알려드려요"
+          actionLabel="알림 켜기"
+          disabled={busyAction != null}
           loading={false}
-          onClick={() => undefined}
+          onClick={() => runAction('notification', requestNotifications)}
         />
       </section>
 
@@ -648,7 +788,7 @@ export default function App() {
             <GuideItem visual="cat" title="고양이 낮잠" description="고양이가 길목에 있으면 동전쥐가 8분 뒤에 돌아와요. 광고로 1시간 동안 피할 수 있어요." />
             <GuideItem visual="thief" title="도둑쥐" description="도둑쥐가 나타나면 다음 복돈이 줄어요. 광고로 보초를 세우면 1시간 동안 막아요." />
             <GuideItem visual="point" title="토스 포인트" description="항아리를 가득 채운 뒤 광고 보고 항아리를 비우면 토스 포인트 지급 대상이 돼요." />
-            <GuideItem visual="calendar" title="일주일 방문 미션" description="버튼을 누르는 미션이 아니에요. 앱에 들어오면 자동으로 방문일이 기록돼요." />
+            <GuideItem visual="calendar" title="오늘 출석 보상" description="매일 한 번 받기를 누르면 복돈을 받아요. 연속 방문일이 늘수록 보상이 커져요." />
           </div>
         </Modal>
       ) : null}
@@ -950,6 +1090,8 @@ function getReasonLabel(reason: string) {
       return '친구 공유 보상';
     case 'jar_completed':
       return '돈항아리 완성';
+    case 'daily_check_in':
+      return '오늘 출석 보상';
     default:
       return '복돈 적립';
   }
