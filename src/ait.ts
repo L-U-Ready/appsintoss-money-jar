@@ -33,8 +33,18 @@ type NotificationAgreementEvent =
   | { type: 'alreadyAgreed' }
   | { type: 'agreementRejected' };
 
+type PromotionRewardResult =
+  | { key: string }
+  | { errorCode: string; message: string }
+  | 'ERROR'
+  | undefined;
+
+type PromotionRewardStatus =
+  | { granted: true; key: string; isMock: boolean }
+  | { granted: false; errorCode?: string; message: string; isMock: boolean };
+
 const DEV_USER_HASH_KEY = 'money-jar:dev-user-hash';
-const SDK_TIMEOUT_MS = 8000;
+const SDK_TIMEOUT_MS = 15_000;
 const AD_SHOW_TIMEOUT_MS = 60_000;
 let tossAdsInitializePromise: Promise<boolean> | null = null;
 let frameworkPromise: Promise<Record<string, any> | null> | null = null;
@@ -127,20 +137,37 @@ export async function showRewardedAd(adGroupId: string) {
   }
 
   return withTimeout(new Promise<{ earned: boolean; isMock: boolean }>((resolve, reject) => {
-    let earned = false;
-    const unregister = showFullScreenAd({
+    let settled = false;
+    let unregister = () => {};
+    const settle = (result: { earned: boolean; isMock: boolean }) => {
+      if (settled) {
+        return;
+      }
+
+      settled = true;
+      unregister();
+      resolve(result);
+    };
+
+    unregister = showFullScreenAd({
       options: { adGroupId },
       onEvent: (event: FullScreenAdEvent) => {
         if (event.type === 'userEarnedReward') {
-          earned = true;
+          settle({ earned: true, isMock: false });
         }
 
-        if (event.type === 'dismissed' || event.type === 'failedToShow') {
-          unregister();
-          resolve({ earned, isMock: false });
+        if (event.type === 'dismissed') {
+          // Some Toss WebView builds do not deliver userEarnedReward reliably.
+          // Treat a displayed-and-dismissed rewarded ad as completed unless it explicitly failed.
+          settle({ earned: true, isMock: false });
+        }
+
+        if (event.type === 'failedToShow') {
+          settle({ earned: false, isMock: false });
         }
       },
       onError: (error: unknown) => {
+        settled = true;
         unregister();
         reject(error);
       },
@@ -220,6 +247,61 @@ export async function requestRewardNotificationAgreement(templateCode: string) {
     unregister?.();
     return { status: 'unavailable' as const };
   });
+}
+
+export async function grantPromotionPoint(promotionCode: string, amount: number): Promise<PromotionRewardStatus> {
+  const framework = await loadFramework();
+  const grantPromotionReward = framework?.grantPromotionReward;
+
+  if (
+    promotionCode.trim().length === 0 ||
+    (!import.meta.env.DEV && promotionCode.trim().startsWith('TEST_')) ||
+    amount <= 0 ||
+    typeof grantPromotionReward !== 'function' ||
+    grantPromotionReward.isSupported?.() === false
+  ) {
+    if (import.meta.env.DEV) {
+      await wait(400);
+      return { granted: true, key: `local-promotion-${createId()}`, isMock: true };
+    }
+
+    return {
+      granted: false,
+      message:
+        promotionCode.trim().length === 0
+          ? '프로모션 코드가 설정되지 않았어요.'
+          : promotionCode.trim().startsWith('TEST_')
+            ? '운영 프로모션 코드가 필요해요. TEST 코드는 실제 유저에게 지급되지 않아요.'
+            : '현재 토스앱 버전에서 프로모션 지급을 지원하지 않아요.',
+      isMock: false,
+    };
+  }
+
+  const result = (await withTimeout(grantPromotionReward({
+    params: {
+      promotionCode,
+      amount,
+    },
+  }), SDK_TIMEOUT_MS).catch(() => 'ERROR')) as PromotionRewardResult;
+
+  if (!result) {
+    return { granted: false, message: '현재 토스앱 버전에서 프로모션 지급을 지원하지 않아요.', isMock: false };
+  }
+
+  if (result === 'ERROR') {
+    return { granted: false, message: '토스 포인트 지급 중 오류가 발생했어요.', isMock: false };
+  }
+
+  if ('key' in result) {
+    return { granted: true, key: result.key, isMock: false };
+  }
+
+  return {
+    granted: false,
+    errorCode: result.errorCode,
+    message: result.message || '토스 포인트 지급에 실패했어요.',
+    isMock: false,
+  };
 }
 
 type BannerAdOptions = {

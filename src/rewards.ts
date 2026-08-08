@@ -24,7 +24,9 @@ export type RewardReason =
   | 'obstacle_event'
   | 'friend_invite'
   | 'jar_completed'
-  | 'daily_check_in';
+  | 'daily_check_in'
+  | 'jar_repaired'
+  | 'promotion_point';
 
 export type RewardLedgerItem = {
   id: string;
@@ -80,7 +82,7 @@ const DEFAULT_JAR_GOAL = 1000;
 const JAR_BREAK_EVERY = 5;
 const JAR_REPAIR_MINUTES = 30;
 const OBSTACLE_SAFE_HOURS = 1;
-const SUPER_MOUSE_BONUS = 120;
+const SUPER_MOUSE_BONUS = 250;
 const LEVELS: JarLevel[] = [
   { name: '새 돈항아리', minCoins: 0, nextCoins: 250 },
   { name: '묵직한 돈항아리', minCoins: 250, nextCoins: 600 },
@@ -122,25 +124,43 @@ export async function loadRewardState(userHash: string): Promise<RewardState> {
   const ledger = saved.ledger ?? [];
   const hasObstacleMarker =
     saved.obstacleEventStartedAt != null || saved.wobbleEventStartedAt != null;
+  const savedCoins = saved.coins ?? 0;
+  const legacySuperMouseBonus = saved.superMouseBonus ?? saved.teachingBonus ?? 0;
+  const migratedSuperMouseBonus = Math.min(legacySuperMouseBonus, Math.max(DEFAULT_JAR_GOAL - savedCoins, 0));
+  const streak = getNextStreak(saved.lastVisitDate ?? null, saved.streak ?? 1);
+  const migratedLedger =
+    migratedSuperMouseBonus > 0
+      ? [
+          {
+            id: createId(),
+            userHash,
+            reason: 'super_mouse' as const,
+            rewardKey: `${new Date().toISOString()}:legacy_super_mouse`,
+            amount: migratedSuperMouseBonus,
+            createdAt: new Date().toISOString(),
+          },
+          ...ledger,
+        ].slice(0, 40)
+      : ledger;
 
   const next: RewardState = {
     userHash,
-    coins: saved.coins ?? 0,
+    coins: savedCoins + migratedSuperMouseBonus,
     jarGoal: DEFAULT_JAR_GOAL,
     jarBrokenUntil: saved.jarBrokenUntil ?? null,
-    streak: getNextStreak(saved.lastVisitDate ?? null, saved.streak ?? 1),
+    streak,
     lastVisitDate: today,
     lastCheckInDate: saved.lastCheckInDate ?? null,
     lastClaimedAt: saved.lastClaimedAt ?? new Date().toISOString(),
     obstacleSafeUntil:
       saved.obstacleSafeUntil ?? saved.steadyUntil ?? saved.catSafeUntil ?? saved.boostUntil ?? null,
-    superMouseBonus: saved.superMouseBonus ?? saved.teachingBonus ?? 0,
+    superMouseBonus: 0,
     obstacleEvent: hasObstacleMarker ? (saved.obstacleEvent ?? saved.wobbleEvent ?? null) : null,
     obstacleEventStartedAt: saved.obstacleEventStartedAt ?? saved.wobbleEventStartedAt ?? null,
-    openedGoldenJarToday: ledger.some((item) => item.rewardKey === `${today}:golden_jar`),
-    invitedToday: ledger.some((item) => item.rewardKey === `${today}:friend_invite`),
+    openedGoldenJarToday: migratedLedger.some((item) => item.rewardKey === `${today}:golden_jar`),
+    invitedToday: migratedLedger.some((item) => item.rewardKey === `${today}:friend_invite`),
     completedJars: saved.completedJars ?? saved.completedTowers ?? 0,
-    ledger,
+    ledger: migratedLedger,
   };
 
   const resolvedEvent = resolveObstacleEvent(next, !hasObstacleMarker && saved.catEventActive === true);
@@ -151,6 +171,9 @@ export async function loadRewardState(userHash: string): Promise<RewardState> {
     next.lastVisitDate !== saved.lastVisitDate ||
     next.streak !== saved.streak ||
     next.lastCheckInDate !== saved.lastCheckInDate ||
+    next.coins !== saved.coins ||
+    next.superMouseBonus !== saved.superMouseBonus ||
+    next.ledger !== ledger ||
     next.obstacleEvent !== saved.obstacleEvent ||
     next.obstacleEventStartedAt !== saved.obstacleEventStartedAt ||
     next.obstacleSafeUntil !== saved.obstacleSafeUntil
@@ -229,9 +252,8 @@ export async function claimAccumulatedCoins(state: RewardState, now = Date.now()
   }
 
   const pending = getPendingCoins(state, now);
-  const bonus = state.superMouseBonus;
   const capacity = Math.max(state.jarGoal - state.coins, 0);
-  const amount = Math.min(pending + bonus, capacity);
+  const amount = Math.min(pending, capacity);
   if (amount <= 0) {
     return { state, claimed: 0 };
   }
@@ -239,8 +261,8 @@ export async function claimAccumulatedCoins(state: RewardState, now = Date.now()
   const item: RewardLedgerItem = {
     id: createId(),
     userHash: state.userHash,
-    reason: bonus > 0 ? 'super_mouse' : 'claim',
-    rewardKey: `${new Date(now).toISOString()}:${bonus > 0 ? 'super_mouse' : 'claim'}`,
+    reason: 'claim',
+    rewardKey: `${new Date(now).toISOString()}:claim`,
     amount,
     createdAt: new Date(now).toISOString(),
   };
@@ -248,28 +270,16 @@ export async function claimAccumulatedCoins(state: RewardState, now = Date.now()
   const intervalMs = getCoinDropIntervalMs(state, now);
   const elapsedMs = Math.max(now - new Date(state.lastClaimedAt).getTime(), 0);
   const remainderMs = elapsedMs % intervalMs;
-  const claimedFromPending = Math.min(pending, amount);
-  const claimedFromBonus = Math.max(amount - claimedFromPending, 0);
   const next: RewardState = {
     ...state,
     coins: state.coins + amount,
     lastClaimedAt: new Date(now - remainderMs).toISOString(),
-    superMouseBonus: Math.max(bonus - claimedFromBonus, 0),
+    superMouseBonus: 0,
     ledger: [item, ...state.ledger].slice(0, 40),
   };
 
   await saveRewardState(next);
   return { state: next, claimed: amount };
-}
-
-export async function summonSuperMouse(state: RewardState) {
-  const next: RewardState = {
-    ...state,
-    superMouseBonus: Math.max(state.superMouseBonus, SUPER_MOUSE_BONUS),
-  };
-
-  await saveRewardState(next);
-  return next;
 }
 
 export async function clearObstacleEvent(state: RewardState) {
@@ -329,10 +339,38 @@ export async function completeJar(state: RewardState) {
 }
 
 export async function repairJar(state: RewardState) {
+  const item: RewardLedgerItem = {
+    id: createId(),
+    userHash: state.userHash,
+    reason: 'jar_repaired',
+    rewardKey: `${getTodayKey()}:jar_repaired:${createId()}`,
+    amount: 0,
+    createdAt: new Date().toISOString(),
+  };
   const next: RewardState = {
     ...state,
     jarBrokenUntil: null,
     lastClaimedAt: new Date().toISOString(),
+    ledger: [item, ...state.ledger].slice(0, 40),
+  };
+
+  await saveRewardState(next);
+  return next;
+}
+
+export async function recordPromotionPointReward(state: RewardState, amount: number, promotionKey: string) {
+  const item: RewardLedgerItem = {
+    id: createId(),
+    userHash: state.userHash,
+    reason: 'promotion_point',
+    rewardKey: `promotion_point:${promotionKey}`,
+    amount,
+    createdAt: new Date().toISOString(),
+  };
+
+  const next: RewardState = {
+    ...state,
+    ledger: [item, ...state.ledger].slice(0, 40),
   };
 
   await saveRewardState(next);
@@ -376,7 +414,7 @@ export function getSuperMouseBonus() {
 }
 
 export function getGoldenJarCoins() {
-  const rewards = [120, 160, 200, 240, 300, 500];
+  const rewards = [300, 350, 400, 450, 500, 600];
   return rewards[Math.floor(Math.random() * rewards.length)];
 }
 
@@ -402,11 +440,6 @@ export function getJarRepairRemainingMs(state: RewardState, now = Date.now()) {
   }
 
   return Math.max(new Date(state.jarBrokenUntil).getTime() - now, 0);
-}
-
-export function getJarCycleRemaining(completedJars: number) {
-  const completedInCycle = completedJars % JAR_BREAK_EVERY;
-  return JAR_BREAK_EVERY - completedInCycle;
 }
 
 export function getRewardMaxAccumulationHours() {
