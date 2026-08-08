@@ -21,9 +21,9 @@ assert.equal(getActiveObstacleEvent(catState, now), 'cat_nap');
 assert.equal(getActiveObstacleEvent(thiefState, now), 'coin_thief');
 assert.notEqual(getActiveObstacleEvent(catState, now), getActiveObstacleEvent(thiefState, now));
 
-assert.equal(getPendingCoins(baseState, now), 6);
-assert.equal(getPendingCoins(catState, now), 3);
-assert.equal(getPendingCoins(thiefState, now), 4);
+assert.equal(getPendingCoins(baseState, now), 10);
+assert.equal(getPendingCoins(catState, now), 5);
+assert.equal(getPendingCoins(thiefState, now), 6);
 
 const expiredThiefState: RewardState = {
   ...thiefState,
@@ -31,6 +31,6 @@ const expiredThiefState: RewardState = {
 };
 
 assert.equal(getActiveObstacleEvent(expiredThiefState, now), null);
-assert.equal(getPendingCoins(expiredThiefState, now), 6);
+assert.equal(getPendingCoins(expiredThiefState, now), 10);
 
 console.log('reward event tests passed');

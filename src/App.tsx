@@ -4,7 +4,6 @@ import {
   CalendarCheck,
   Cat,
   Coins,
-  Gauge,
   Gift,
   HelpCircle,
   History,
@@ -16,7 +15,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { Button } from '@toss/tds-mobile';
-import { attachBannerAd, getUserHash, showRewardedAd, startFriendInvite } from './ait';
+import { attachBannerAd, getUserHash, grantPromotionPoint, showRewardedAd, startFriendInvite } from './ait';
 import {
   BANNER_AD_GROUP_ID,
   CONTACTS_VIRAL_MODULE_ID,
@@ -24,7 +23,10 @@ import {
   hasBannerAdGroupId,
   hasContactsViralModuleId,
   hasFeedAdGroupId,
+  hasPromotionCode,
   hasRewardedAdGroupId,
+  PROMOTION_CODE,
+  PROMOTION_REWARD_AMOUNT,
   REWARDED_AD_GROUP_ID,
 } from './config';
 import {
@@ -36,7 +38,6 @@ import {
   getCurrentObstacleEvent,
   getGoldenJarCoins,
   getJarProgress,
-  getJarCycleRemaining,
   getJarRepairRemainingMs,
   getNextCoinRemainingMs,
   getObstacleProtectionRemainingMinutes,
@@ -44,14 +45,15 @@ import {
   getRewardMaxAccumulationHours,
   getSuperMouseBonus,
   getTodayKey,
+  getVisitBonusCoins,
   grantReward,
   isJarBroken,
   isJarRepairReady,
   isObstacleProtectionActive,
   loadRewardState,
+  recordPromotionPointReward,
   repairJar,
   RewardState,
-  summonSuperMouse,
 } from './rewards';
 
 type Toast = {
@@ -60,7 +62,7 @@ type Toast = {
 };
 
 type RewardEvent = {
-  type: 'super' | 'golden' | 'exchange';
+  type: 'super' | 'golden' | 'exchange' | 'guard';
   title: string;
   description: string;
   amount?: number;
@@ -90,7 +92,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30000);
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -144,11 +146,11 @@ export default function App() {
 
   const progress = getJarProgress(state);
   const level = getCurrentLevel(state.coins);
+  const totalTossPoints = getTotalTossPoints(state);
   const jarFull = state.coins >= state.jarGoal;
   const jarBroken = isJarBroken(state, now);
   const jarRepairReady = isJarRepairReady(state, now);
   const jarRepairRemainingMs = getJarRepairRemainingMs(state, now);
-  const jarCycleRemaining = getJarCycleRemaining(state.completedJars);
   const obstacleEvent = getCurrentObstacleEvent(state);
   const obstacleProtectionActive = isObstacleProtectionActive(state);
   const obstacleCopy = getObstacleCopy(obstacleEvent, obstacleProtectionActive, state);
@@ -165,7 +167,7 @@ export default function App() {
     jarRepairReady,
     obstacleEvent,
     obstacleProtectionActive,
-    superMouseActive: state.superMouseBonus > 0,
+    superMouseActive: false,
     goldenJarPreviewCoins,
   });
 
@@ -206,22 +208,38 @@ export default function App() {
   };
 
   const summonSuperMouseWithAd = async () => {
+    if (jarBroken || jarFull) {
+      setToast({
+        title: jarBroken ? '항아리를 먼저 바꿔주세요' : '항아리가 가득 찼어요',
+        description: jarBroken ? '새 항아리로 바꾼 뒤 슈퍼 동전쥐를 부를 수 있어요.' : '항아리를 비운 뒤 다시 받을 수 있어요.',
+      });
+      return;
+    }
+
     const ad = await playRewardedAd();
     if (!ad) {
       return;
     }
 
-    const next = await summonSuperMouse(state);
-    setState(next);
+    const bonusCoins = getSuperMouseBonus();
+    const result = await grantReward(state, {
+      reason: 'super_mouse',
+      rewardKey: `${new Date().toISOString()}:super_mouse`,
+      amount: bonusCoins,
+    });
+
+    setState(result.state);
     setRewardEvent({
       type: 'super',
       title: '슈퍼 동전쥐가 나타났어요',
-      description: `다음에 슈퍼 동전쥐가 황금 코인 ${formatCoin(getSuperMouseBonus())}을 가져올 거예요.`,
-      amount: getSuperMouseBonus(),
+      description: result.granted
+        ? `슈퍼 동전쥐가 황금 코인 ${formatCoin(bonusCoins)}을 바로 항아리에 담았어요.`
+        : '항아리가 가득 차서 먼저 항아리를 비워야 해요.',
+      amount: result.granted ? bonusCoins : undefined,
     });
     setToast({
-      title: '슈퍼 동전쥐를 불렀어요',
-      description: `다음에 받을 때 황금 동전 ${formatCoin(getSuperMouseBonus())}이 함께 와요.`,
+      title: result.granted ? `슈퍼 동전쥐가 ${formatCoin(bonusCoins)}을 가져왔어요` : '항아리가 이미 가득 찼어요',
+      description: result.granted ? '광고 보상 복돈을 바로 받았어요.' : '항아리를 비운 뒤 다시 받을 수 있어요.',
     });
   };
 
@@ -281,8 +299,16 @@ export default function App() {
 
     const next = await clearObstacleEvent(state);
     setState(next);
+    setRewardEvent({
+      type: 'guard',
+      title: obstacleEvent === 'coin_thief' ? '보초쥐가 복돈을 지켜요' : '보초쥐가 길을 열었어요',
+      description:
+        obstacleEvent === 'coin_thief'
+          ? '1시간 동안 도둑쥐가 복돈을 노리지 못해요.'
+          : '1시간 동안 고양이가 길목에 나타나지 않아요.',
+    });
     setToast({
-      title: obstacleEvent === 'coin_thief' ? '보초 동전쥐를 불렀어요' : '슈퍼 동전쥐를 소환했어요',
+      title: obstacleEvent === 'coin_thief' ? '보초쥐를 세웠어요' : '보초쥐가 길을 열었어요',
       description: obstacleEvent === 'coin_thief' ? '1시간 동안 복돈을 지켜줘요.' : '1시간 동안 고양이가 나타나지 않아요.',
     });
   };
@@ -354,21 +380,47 @@ export default function App() {
       return;
     }
 
+    if (!hasPromotionCode()) {
+      setToast({
+        title: '프로모션 코드가 필요해요',
+        description: '.env에 VITE_PROMOTION_CODE와 지급 금액을 설정해 주세요.',
+      });
+      return;
+    }
+
+    const promotion = await grantPromotionPoint(PROMOTION_CODE, PROMOTION_REWARD_AMOUNT);
+    if (!promotion.granted) {
+      setToast({
+        title: '토스 포인트를 지급하지 못했어요',
+        description: promotion.errorCode ? `${promotion.errorCode}: ${promotion.message}` : promotion.message,
+      });
+      return;
+    }
+
     const result = await completeJar(state);
-    setState(result.state);
+    const nextState = result.completed
+      ? await recordPromotionPointReward(result.state, PROMOTION_REWARD_AMOUNT, promotion.key)
+      : result.state;
+    setState(nextState);
     if (result.completed) {
       setRewardEvent({
         type: 'exchange',
-        title: '항아리를 비웠어요',
-        description: '토스 포인트 지급 대상이 되었고 새 항아리로 다시 모을 수 있어요.',
+        title: result.jarBroke ? '토스 포인트 받고 항아리가 깨졌어요' : '항아리를 비웠어요',
+        description: result.jarBroke
+          ? '토스 포인트 지급 요청을 마쳤어요. 깨진 항아리는 새 항아리로 바꿔야 다시 복돈을 모을 수 있어요.'
+          : promotion.isMock
+            ? '브라우저에서는 테스트 지급으로 처리했고 새 항아리로 다시 모을 수 있어요.'
+            : '토스 포인트 지급 요청이 완료됐고 새 항아리로 다시 모을 수 있어요.',
       });
     }
     setToast({
-      title: result.completed ? '토스 포인트 지급 대상이 되었어요' : '아직 항아리가 덜 찼어요',
+      title: result.completed ? '토스 포인트 지급 요청 완료' : '아직 항아리가 덜 찼어요',
       description: result.jarBroke
-        ? '5번째 교체라 항아리가 깨졌어요. 새 항아리로 바꿔주세요.'
+        ? '항아리를 바꾸다 깨뜨려버렸어요. 광고를 보면 바로 새 항아리로 바꿀 수 있어요.'
         : result.completed
-          ? '새 항아리로 바꾸고 다시 복돈을 모아요.'
+          ? promotion.isMock
+            ? '브라우저에서는 테스트 지급으로 처리했어요.'
+            : '새 항아리로 바꾸고 다시 복돈을 모아요.'
           : '복돈을 더 모으면 항아리를 완성할 수 있어요.',
     });
   };
@@ -414,7 +466,9 @@ export default function App() {
               {jarBroken
                 ? jarRepairReady
                   ? '새 항아리를 받을 수 있어요'
-                  : `항아리 교체 준비 중 · ${formatDuration(jarRepairRemainingMs)}`
+                  : `다시 준비 중 · ${formatDuration(jarRepairRemainingMs)}`
+                : jarFull
+                  ? '항아리가 가득 찼어요'
                 : pendingCoins > 0
                 ? `동전쥐가 ${formatCoin(pendingCoins)}을 가져왔어요`
                 : obstacleEvent === 'cat_nap'
@@ -427,11 +481,7 @@ export default function App() {
           <div className="jarVisual">
             <StageEvent scene={scene} />
             <div className="coinMouse" aria-hidden="true">
-              <span className="mouseEar mouseEarLeft" />
-              <span className="mouseEar mouseEarRight" />
-              <span className="mouseBody" />
-              <span className="mouseTail" />
-              <span className="mouseCoin" />
+              <CharacterVisual type="mouse" />
             </div>
             <div className="fallingCoin" style={{ animationDuration: `${getCoinDropIntervalMs(state, now)}ms` }} />
             <div className="jarNeck" />
@@ -473,11 +523,17 @@ export default function App() {
           <span>{heroGuide.description}</span>
         </div>
 
-        <Button size="large" disabled={busyAction != null || pendingCoins <= 0} onClick={() => runAction('claim', claimCoins)}>
+        <Button
+          size="large"
+          disabled={busyAction != null || (!jarBroken && !jarFull && pendingCoins <= 0)}
+          onClick={() => runAction(jarBroken || jarFull ? 'complete' : 'claim', jarBroken || jarFull ? finishJar : claimCoins)}
+        >
           {jarBroken
             ? jarRepairReady
               ? '새 항아리 받기'
-              : `새 항아리 준비 중 ${formatDuration(jarRepairRemainingMs)}`
+              : '광고 보고 새 항아리 받기'
+            : jarFull
+              ? '광고 보고 항아리 비우기'
             : pendingCoins > 0
             ? `동전쥐에게 ${formatCoin(pendingCoins)} 받기`
             : obstacleEvent === 'cat_nap'
@@ -492,9 +548,9 @@ export default function App() {
         <BoostCard
           icon={<Zap size={26} />}
           title="슈퍼 동전쥐"
-          description={state.superMouseBonus > 0 ? `다음 수령에 ${formatCoin(state.superMouseBonus)} 추가` : '광고 보고 다음에 황금 동전을 가져와요'}
+          description="광고 보고 황금 코인을 바로 받아요"
           badge="AD"
-          disabled={busyAction != null || state.superMouseBonus > 0}
+          disabled={busyAction != null || jarBroken || jarFull}
           loading={busyAction === 'double'}
           onClick={() => runAction('double', summonSuperMouseWithAd)}
         />
@@ -539,7 +595,7 @@ export default function App() {
         <MissionRow
           icon={<CalendarCheck size={22} />}
           title="일주일 방문 미션"
-          description={`앱에 들어오면 자동 출석돼요. ${state.streak}일 연속 방문 중이에요`}
+          description={`${state.streak}일 연속 방문 중이에요. 오늘 방문 보너스 ${formatCoin(getVisitBonusCoins(state.streak))}이 자동 적립돼요`}
           actionLabel="자동"
           disabled
           loading={false}
@@ -547,25 +603,19 @@ export default function App() {
         />
       </section>
 
-      <section className="completeCard">
+      <section className="pointSummary" aria-label="토스 포인트 누적 지급 내역">
         <div>
-          <Gauge size={23} />
+          <BadgeCheck size={22} />
           <div>
-            <h2>{jarBroken ? '항아리가 깨졌어요' : '돈항아리 교체'}</h2>
+            <h2>{totalTossPoints > 0 ? '받은 토스 포인트' : '첫 토스 포인트를 받아보세요'}</h2>
             <p>
-              {jarBroken
-                ? jarRepairReady
-                  ? '새 항아리로 바로 바꿀 수 있어요.'
-                  : `기다리거나 광고를 보면 바로 새 항아리를 받아요.`
-                : jarFull
-                  ? '광고를 보고 항아리를 비우면 토스 포인트 지급 대상이 되고 새 항아리로 다시 시작해요.'
-                  : `${formatCoin(state.jarGoal)}을 모으면 광고를 보고 토스 포인트 지급 대상이 될 수 있어요. ${jarCycleRemaining}번 뒤 항아리가 깨져요.`}
+              {totalTossPoints > 0
+                ? '항아리를 비우고 지급 요청이 완료된 금액이에요.'
+                : '항아리를 가득 채운 뒤 광고를 보면 포인트 지급을 요청해요.'}
             </p>
           </div>
         </div>
-        <Button size="medium" disabled={busyAction != null || (!jarBroken && !jarFull)} onClick={() => runAction('complete', finishJar)}>
-          {jarBroken ? (jarRepairReady ? '새 항아리 받기' : '광고 보고 바로 받기') : '광고 보고 항아리 비우기'}
-        </Button>
+        <strong>{totalTossPoints.toLocaleString('ko-KR')}원</strong>
       </section>
 
       <TossBannerAd
@@ -589,8 +639,11 @@ export default function App() {
             {state.ledger.slice(0, 5).map((item) => (
               <li key={item.id}>
                 <BadgeCheck size={18} />
-                <span>{getReasonLabel(item.reason)}</span>
-                <b>{item.amount > 0 ? `+${formatCoin(item.amount)}` : '적용'}</b>
+                <span>
+                  {getReasonLabel(item.reason)}
+                  <small>{formatLedgerDate(item.createdAt)}</small>
+                </span>
+                <b>{formatLedgerAmount(item.reason, item.amount)}</b>
               </li>
             ))}
           </ul>
@@ -617,9 +670,7 @@ export default function App() {
         <Modal title="황금 동굴" onClose={() => setGoldenCaveOpen(false)}>
           <div className="goldenCave">
             <div className="caveMotion" aria-hidden="true">
-              <span />
-              <span />
-              <span />
+              <CharacterVisual type="cave" />
             </div>
             {goldenCaveSearching ? (
               <>
@@ -643,12 +694,13 @@ export default function App() {
         <Modal title="돈항아리 가이드" onClose={() => setGuideOpen(false)}>
           <div className="guideList">
             <GuideItem visual="mouse" title="동전쥐" description={`5분마다 복돈을 가져와요. 최대 ${getRewardMaxAccumulationHours()}시간까지 쌓여요.`} />
-            <GuideItem visual="super" title="슈퍼 동전쥐" description={`광고를 보면 다음 수령 때 황금 코인 ${formatCoin(getSuperMouseBonus())}이 함께 와요.`} />
+            <GuideItem visual="super" title="슈퍼 동전쥐" description={`광고를 보면 황금 코인 ${formatCoin(getSuperMouseBonus())}을 바로 항아리에 담아요.`} />
+            <GuideItem visual="guard" title="보초쥐" description="광고를 보면 1시간 동안 고양이와 도둑쥐를 막아줘요." />
             <GuideItem visual="cave" title="황금 동굴" description="먼저 동굴을 탐색해 발견한 복돈을 확인하고, 광고를 보면 받을 수 있어요." />
             <GuideItem visual="cat" title="고양이 낮잠" description="고양이가 길목에 있으면 동전쥐가 8분 뒤에 돌아와요. 광고로 1시간 동안 피할 수 있어요." />
             <GuideItem visual="thief" title="도둑쥐" description="도둑쥐가 나타나면 다음 복돈이 줄어요. 광고로 보초를 세우면 1시간 동안 막아요." />
-            <GuideItem visual="point" title="토스 포인트" description="항아리를 가득 채운 뒤 광고 보고 항아리를 비우면 토스 포인트 지급 대상이 돼요." />
-            <GuideItem visual="calendar" title="일주일 방문 미션" description="버튼을 누르는 미션이 아니에요. 앱에 들어오면 자동으로 방문일이 기록돼요." />
+            <GuideItem visual="point" title="토스 포인트" description="항아리를 가득 채운 뒤 광고 보고 항아리를 비우면 토스 포인트 지급을 요청해요." />
+            <GuideItem visual="calendar" title="일주일 방문 미션" description="버튼을 누르는 미션이 아니에요. 앱에 들어오면 방문일이 기록되고 연속 방문 보너스가 자동 적립돼요." />
           </div>
         </Modal>
       ) : null}
@@ -672,9 +724,85 @@ function StageEvent({ scene }: { scene: StageScene }) {
 
   return (
     <div className={`stageEvent stageEvent--${scene.type}`} aria-label={scene.label}>
-      <span className="stageEventIcon" />
+      {scene.type === 'broken' ? <span className="stageEventIcon" /> : <CharacterVisual type={getCharacterTypeForScene(scene.type)} />}
       <small>{scene.label}</small>
     </div>
+  );
+}
+
+type CharacterType = 'mouse' | 'super' | 'guard' | 'cat' | 'thief' | 'cave';
+
+function getCharacterTypeForScene(sceneType: NonNullable<StageScene['type']>): CharacterType {
+  if (sceneType === 'golden') {
+    return 'cave';
+  }
+
+  if (sceneType === 'broken') {
+    return 'mouse';
+  }
+
+  return sceneType;
+}
+
+function CharacterVisual({ type }: { type: CharacterType }) {
+  if (type === 'cat') {
+    return (
+      <div className="character character--cat">
+        <span className="charCatBody" />
+        <span className="charCatHead">
+          <span className="charCatEar charCatEarLeft" />
+          <span className="charCatEar charCatEarRight" />
+          <span className="charCatEye" />
+          <span className="charCatNose" />
+        </span>
+      </div>
+    );
+  }
+
+  if (type === 'cave') {
+    return (
+      <div className="character character--cave">
+        <span className="charMountain" />
+        <span className="charEntrance" />
+        <span className="charSearchDust" />
+        <span className="character character--mouse charCaveRunner">
+          <MouseParts />
+        </span>
+        <span className="character character--mouse charCaveRunnerOut">
+          <MouseParts />
+        </span>
+        <span className="charTreasureBox" />
+        <span className="charTreasureText">300닢 발견</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className={`character character--${type}`}>
+      {type === 'super' ? <span className="charCape" /> : null}
+      {type === 'thief' ? <span className="charBag" /> : null}
+      <MouseParts />
+      {type === 'super' ? <span className="charBadge">S</span> : null}
+      {type === 'guard' ? (
+        <>
+          <span className="charHelmet" />
+          <span className="charSpear" />
+        </>
+      ) : null}
+      {type === 'thief' ? <span className="charMask" /> : null}
+    </div>
+  );
+}
+
+function MouseParts() {
+  return (
+    <>
+      <span className="charTail" />
+      <span className="charEar charEarLeft" />
+      <span className="charEar charEarRight" />
+      <span className="charBody" />
+      <span className="charCoin" />
+    </>
   );
 }
 
@@ -817,6 +945,30 @@ function formatCoin(amount: number) {
   return `${amount.toLocaleString()}닢`;
 }
 
+function formatLedgerAmount(reason: string, amount: number) {
+  if (reason === 'promotion_point') {
+    return `+${amount.toLocaleString()}원`;
+  }
+
+  return amount > 0 ? `+${formatCoin(amount)}` : '적용';
+}
+
+function formatLedgerDate(createdAt: string) {
+  return new Intl.DateTimeFormat('ko-KR', {
+    timeZone: 'Asia/Seoul',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(createdAt));
+}
+
+function getTotalTossPoints(state: RewardState) {
+  return state.ledger
+    .filter((item) => item.reason === 'promotion_point')
+    .reduce((total, item) => total + item.amount, 0);
+}
+
 function Modal({
   title,
   children,
@@ -846,7 +998,7 @@ function RewardEventModal({ event, onClose }: { event: RewardEvent; onClose: () 
     <Modal title={event.title} onClose={onClose}>
       <div className={`rewardEvent rewardEvent--${event.type}`}>
         <div className="rewardStage" aria-hidden="true">
-          <span className="rewardMouse" />
+          <CharacterVisual type={getCharacterTypeForReward(event.type)} />
           <span className="rewardCoin" />
         </div>
         {event.amount != null ? <strong>{formatCoin(event.amount)}</strong> : null}
@@ -859,19 +1011,35 @@ function RewardEventModal({ event, onClose }: { event: RewardEvent; onClose: () 
   );
 }
 
+function getCharacterTypeForReward(type: RewardEvent['type']): CharacterType {
+  if (type === 'golden') {
+    return 'cave';
+  }
+
+  if (type === 'guard') {
+    return 'guard';
+  }
+
+  if (type === 'super') {
+    return 'super';
+  }
+
+  return 'mouse';
+}
+
 function GuideItem({
   visual,
   title,
   description,
 }: {
-  visual: 'mouse' | 'super' | 'cave' | 'cat' | 'thief' | 'point' | 'calendar';
+  visual: 'mouse' | 'super' | 'guard' | 'cave' | 'cat' | 'thief' | 'point' | 'calendar';
   title: string;
   description: string;
 }) {
   return (
     <article className="guideItem">
       <div className={`guideVisual guideVisual--${visual}`} aria-hidden="true">
-        <span />
+        {isCharacterVisual(visual) ? <CharacterVisual type={visual} /> : <span />}
       </div>
       <div>
         <strong>{title}</strong>
@@ -879,6 +1047,10 @@ function GuideItem({
       </div>
     </article>
   );
+}
+
+function isCharacterVisual(visual: Parameters<typeof GuideItem>[0]['visual']): visual is CharacterType {
+  return visual === 'mouse' || visual === 'super' || visual === 'guard' || visual === 'cave' || visual === 'cat' || visual === 'thief';
 }
 
 function formatDuration(ms: number) {
@@ -948,8 +1120,14 @@ function getReasonLabel(reason: string) {
       return '방해 이벤트 해결';
     case 'friend_invite':
       return '친구 공유 보상';
+    case 'visit_bonus':
+      return '방문 보너스';
     case 'jar_completed':
       return '돈항아리 완성';
+    case 'jar_repaired':
+      return '새 항아리 교체';
+    case 'promotion_point':
+      return '토스 포인트 지급';
     default:
       return '복돈 적립';
   }
@@ -973,8 +1151,8 @@ function getObstacleCopy(
     return {
       icon: <Cat size={22} />,
       title: '고양이가 길목에서 낮잠 중',
-      description: '동전쥐가 8분 뒤에 돌아와요. 광고를 보면 1시간 동안 고양이를 피해요.',
-      actionLabel: '슈퍼쥐 소환',
+      description: '동전쥐가 8분 뒤에 돌아와요. 광고를 보면 보초쥐가 1시간 동안 길을 열어요.',
+      actionLabel: '보초쥐 부르기',
     };
   }
 
@@ -1009,18 +1187,18 @@ function getHeroGuide({
     return jarRepairReady
       ? {
           title: '새 항아리를 받을 차례예요',
-          description: '새 항아리로 바꾸면 다시 복돈을 모을 수 있어요.',
+          description: '새 항아리로 바꿔야 다시 복돈을 모을 수 있어요.',
         }
       : {
-          title: '항아리 교체를 기다리는 중이에요',
-          description: `그냥 기다리면 ${formatDuration(jarRepairRemainingMs)} 뒤에 받고, 광고를 보면 바로 새 항아리로 시작해요.`,
+          title: '항아리를 바꾸다 깨뜨려버렸어요',
+          description: `다시 준비하는 데 ${formatDuration(jarRepairRemainingMs)} 걸려요. 광고를 보면 바로 새 항아리로 바꿀 수 있어요.`,
         };
   }
 
   if (jarFull) {
     return {
       title: '항아리가 가득 찼어요',
-      description: '광고를 보고 항아리를 비우면 토스 포인트 지급 대상이 되고 새 항아리로 다시 모아요.',
+      description: '광고를 보고 항아리를 비우면 토스 포인트 지급을 요청하고 새 항아리로 다시 모아요.',
     };
   }
 
@@ -1034,7 +1212,7 @@ function getHeroGuide({
   if (obstacleEvent === 'cat_nap') {
     return {
       title: '동전쥐가 늦게 돌아오고 있어요',
-      description: '아래에서 광고 보고 슈퍼쥐를 부르면 1시간 동안 고양이를 피해요.',
+      description: '아래에서 광고 보고 보초쥐를 부르면 1시간 동안 고양이를 피해요.',
     };
   }
 

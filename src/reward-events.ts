@@ -7,8 +7,8 @@ export type RewardState = {
   obstacleSafeUntil: string | null;
 };
 
-const COINS_PER_TRIP = 3;
-const THIEF_COINS_PER_TRIP = 2;
+const COINS_PER_TRIP = 5;
+const THIEF_COINS_PER_TRIP = 3;
 const NORMAL_COIN_DROP_INTERVAL_MS = 5 * 60 * 1000;
 const CAT_COIN_DROP_INTERVAL_MS = 8 * 60 * 1000;
 const MAX_ACCUMULATION_HOURS = 12;
