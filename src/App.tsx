@@ -567,6 +567,8 @@ export default function App() {
       });
     }
 
+    // 테스트 프로모션 코드로 호출하면 실제 포인트가 오가지 않으므로 그대로 알려준다.
+    const testPayout = promotion.isTest || promotion.isMock;
     const nextState = result.completed
       ? await recordPromotionPointReward(result.state, PROMOTION_REWARD_AMOUNT, promotion.key)
       : result.state;
@@ -577,18 +579,22 @@ export default function App() {
         title: result.jarBroke ? '토스 포인트 받고 항아리가 깨졌어요' : '항아리를 비웠어요',
         description: result.jarBroke
           ? '토스 포인트 지급 요청을 마쳤어요. 깨진 항아리는 새 항아리로 바꿔야 다시 복돈을 모을 수 있어요.'
-          : promotion.isMock
-            ? '브라우저에서는 테스트 지급으로 처리했고 새 항아리로 다시 모을 수 있어요.'
+          : testPayout
+            ? '테스트 지급으로 처리했어요. 실제 포인트는 지급되지 않고, 새 항아리로 다시 모을 수 있어요.'
             : '토스 포인트 지급 요청이 완료됐고 새 항아리로 다시 모을 수 있어요.',
       });
     }
     setToast({
-      title: result.completed ? '토스 포인트 지급 요청 완료' : '아직 항아리가 덜 찼어요',
+      title: result.completed
+        ? testPayout
+          ? '테스트 지급 호출 완료'
+          : '토스 포인트 지급 요청 완료'
+        : '아직 항아리가 덜 찼어요',
       description: result.jarBroke
         ? '항아리를 바꾸다 깨뜨려버렸어요. 광고를 보면 바로 새 항아리로 바꿀 수 있어요.'
         : result.completed
-          ? promotion.isMock
-            ? '브라우저에서는 테스트 지급으로 처리했어요.'
+          ? testPayout
+            ? '테스트 코드라 실제 포인트는 지급되지 않았어요.'
             : '새 항아리로 바꾸고 다시 복돈을 모아요.'
           : '복돈을 더 모으면 항아리를 완성할 수 있어요.',
     });

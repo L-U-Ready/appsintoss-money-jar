@@ -1,3 +1,4 @@
+import { isTestPromotionCode } from './promotion';
 import { isSdkFunctionSupported } from './sdk-support';
 import {
   createConversionEventLogParams,
@@ -41,8 +42,8 @@ type PromotionRewardResult =
   | undefined;
 
 type PromotionRewardStatus =
-  | { granted: true; key: string; isMock: boolean }
-  | { granted: false; errorCode?: string; message: string; isMock: boolean };
+  | { granted: true; key: string; isMock: boolean; isTest: boolean }
+  | { granted: false; errorCode?: string; message: string; isMock: boolean; isTest: boolean };
 
 const DEV_USER_HASH_KEY = 'money-jar:dev-user-hash';
 const SDK_TIMEOUT_MS = 15_000;
@@ -249,15 +250,12 @@ export async function grantPromotionPoint(promotionCode: string, amount: number)
   const framework = await loadFramework();
   const grantPromotionReward = framework?.grantPromotionReward;
 
-  if (
-    promotionCode.trim().length === 0 ||
-    (!import.meta.env.DEV && promotionCode.trim().startsWith('TEST_')) ||
-    amount <= 0 ||
-    !isSdkFunctionSupported(grantPromotionReward)
-  ) {
+  const isTest = isTestPromotionCode(promotionCode);
+
+  if (promotionCode.trim().length === 0 || amount <= 0 || !isSdkFunctionSupported(grantPromotionReward)) {
     if (import.meta.env.DEV) {
       await wait(400);
-      return { granted: true, key: `local-promotion-${createId()}`, isMock: true };
+      return { granted: true, key: `local-promotion-${createId()}`, isMock: true, isTest };
     }
 
     return {
@@ -265,10 +263,9 @@ export async function grantPromotionPoint(promotionCode: string, amount: number)
       message:
         promotionCode.trim().length === 0
           ? '프로모션 코드가 설정되지 않았어요.'
-          : promotionCode.trim().startsWith('TEST_')
-            ? '운영 프로모션 코드가 필요해요. TEST 코드는 실제 유저에게 지급되지 않아요.'
-            : '현재 토스앱 버전에서 프로모션 지급을 지원하지 않아요.',
+          : '현재 토스앱 버전에서 프로모션 지급을 지원하지 않아요.',
       isMock: false,
+      isTest,
     };
   }
 
@@ -280,15 +277,15 @@ export async function grantPromotionPoint(promotionCode: string, amount: number)
   }), SDK_TIMEOUT_MS).catch(() => 'ERROR')) as PromotionRewardResult;
 
   if (!result) {
-    return { granted: false, message: '현재 토스앱 버전에서 프로모션 지급을 지원하지 않아요.', isMock: false };
+    return { granted: false, message: '현재 토스앱 버전에서 프로모션 지급을 지원하지 않아요.', isMock: false, isTest };
   }
 
   if (result === 'ERROR') {
-    return { granted: false, message: '토스 포인트 지급 중 오류가 발생했어요.', isMock: false };
+    return { granted: false, message: '토스 포인트 지급 중 오류가 발생했어요.', isMock: false, isTest };
   }
 
   if ('key' in result) {
-    return { granted: true, key: result.key, isMock: false };
+    return { granted: true, key: result.key, isMock: false, isTest };
   }
 
   return {
@@ -296,6 +293,7 @@ export async function grantPromotionPoint(promotionCode: string, amount: number)
     errorCode: result.errorCode,
     message: result.message || '토스 포인트 지급에 실패했어요.',
     isMock: false,
+    isTest,
   };
 }
 

@@ -4,6 +4,7 @@ import {
   createPromotionSuspension,
   describePromotionFailure,
   isPromotionSuspended,
+  isTestPromotionCode,
   parsePromotionSuspension,
 } from '../src/promotion.ts';
 
@@ -44,6 +45,13 @@ assert.equal(parsePromotionSuspension(''), null);
 assert.equal(parsePromotionSuspension(null), null);
 assert.equal(parsePromotionSuspension('not json'), null);
 assert.equal(parsePromotionSuspension('{"promotionCode":"A"}'), null);
+
+// 테스트 프로모션 코드는 실제 코드 앞에 TEST_가 붙는다.
+assert.equal(isTestPromotionCode('TEST_01M1ZANXDTGJ388KBVG7P7CNX5'), true);
+assert.equal(isTestPromotionCode('  TEST_ABC  '), true);
+assert.equal(isTestPromotionCode('01M1ZANXDTGJ388KBVG7P7CNX5'), false);
+assert.equal(isTestPromotionCode('LIVE_TEST_CODE'), false);
+assert.equal(isTestPromotionCode(''), false);
 
 assert.equal(PROMOTION_SUSPENSION_STORAGE_KEY, 'money-jar:promotion-suspended');
 

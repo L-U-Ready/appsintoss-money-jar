@@ -85,3 +85,11 @@ export function parsePromotionSuspension(raw: string | null): PromotionSuspensio
 export function isPromotionSuspended(suspension: PromotionSuspension | null, promotionCode: string) {
   return suspension != null && suspension.promotionCode === promotionCode;
 }
+
+/**
+ * 테스트 프로모션 코드는 실제 코드 앞에 `TEST_`가 붙는다.
+ * 테스트 코드로 지급하면 포인트가 차감되지도, 실제로 지급되지도 않는다.
+ */
+export function isTestPromotionCode(promotionCode: string) {
+  return promotionCode.trim().startsWith('TEST_');
+}
