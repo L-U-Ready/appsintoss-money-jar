@@ -1,3 +1,4 @@
+import { isSdkFunctionSupported } from './sdk-support';
 import {
   createConversionEventLogParams,
   type ConversionEventName,
@@ -107,12 +108,7 @@ export async function showRewardedAd(adGroupId: string) {
 
   // Apps-in-Toss uses the same full-screen API for interstitial and rewarded ads.
   // The ad group determines the type; rewards are granted only after userEarnedReward.
-  if (
-    typeof loadFullScreenAd !== 'function' ||
-    typeof showFullScreenAd !== 'function' ||
-    loadFullScreenAd.isSupported?.() === false ||
-    showFullScreenAd.isSupported?.() === false
-  ) {
+  if (!isSdkFunctionSupported(loadFullScreenAd) || !isSdkFunctionSupported(showFullScreenAd)) {
     return getMockRewardedAdResult();
   }
 
@@ -257,8 +253,7 @@ export async function grantPromotionPoint(promotionCode: string, amount: number)
     promotionCode.trim().length === 0 ||
     (!import.meta.env.DEV && promotionCode.trim().startsWith('TEST_')) ||
     amount <= 0 ||
-    typeof grantPromotionReward !== 'function' ||
-    grantPromotionReward.isSupported?.() === false
+    !isSdkFunctionSupported(grantPromotionReward)
   ) {
     if (import.meta.env.DEV) {
       await wait(400);
@@ -316,10 +311,8 @@ export async function attachBannerAd(adGroupId: string, element: HTMLElement, op
   if (
     adGroupId.trim().length === 0 ||
     TossAds == null ||
-    typeof TossAds.initialize !== 'function' ||
-    typeof TossAds.attachBanner !== 'function' ||
-    TossAds.initialize.isSupported?.() === false ||
-    TossAds.attachBanner.isSupported?.() === false
+    !isSdkFunctionSupported(TossAds.initialize) ||
+    !isSdkFunctionSupported(TossAds.attachBanner)
   ) {
     options.onFallback?.();
     return null;
