@@ -42,6 +42,14 @@ import {
 } from './config';
 import { getJarProgressReachedEventKey, getJarProgressReachedStorageKey } from './conversion-events';
 import {
+  createPromotionSuspension,
+  describePromotionFailure,
+  isPromotionSuspended,
+  parsePromotionSuspension,
+  PROMOTION_SUSPENSION_STORAGE_KEY,
+  PromotionSuspension,
+} from './promotion';
+import {
   claimAccumulatedCoins,
   claimDailyCheckIn,
   clearObstacleEvent,
@@ -70,6 +78,7 @@ import {
   repairJar,
   RewardState,
 } from './rewards';
+import { getPersistedValue, setPersistedValue } from './storage';
 
 type Toast = {
   title: string;
@@ -92,6 +101,7 @@ export default function App() {
   const [goldenCaveSearching, setGoldenCaveSearching] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [rewardEvent, setRewardEvent] = useState<RewardEvent | null>(null);
+  const [promotionSuspension, setPromotionSuspension] = useState<PromotionSuspension | null>(null);
   const [now, setNow] = useState(Date.now());
   const loadedUserRef = useRef(false);
   const trackedJarProgressReachedRef = useRef<string | null>(null);
@@ -104,6 +114,24 @@ export default function App() {
     loadedUserRef.current = true;
     getUserHash().then(async (userHash) => {
       setState(await loadRewardState(userHash));
+    });
+  }, []);
+
+  useEffect(() => {
+    getPersistedValue(PROMOTION_SUSPENSION_STORAGE_KEY).then((raw) => {
+      const saved = parsePromotionSuspension(raw);
+
+      if (saved == null) {
+        return;
+      }
+
+      if (isPromotionSuspended(saved, PROMOTION_CODE)) {
+        setPromotionSuspension(saved);
+        return;
+      }
+
+      // 프로모션 코드가 바뀌었으면 중단 기록을 지우고 다시 지급을 시도한다.
+      setPersistedValue(PROMOTION_SUSPENSION_STORAGE_KEY, '');
     });
   }, []);
 
@@ -198,6 +226,7 @@ export default function App() {
   const obstacleEvent = getCurrentObstacleEvent(state);
   const obstacleProtectionActive = isObstacleProtectionActive(state);
   const obstacleCopy = getObstacleCopy(obstacleEvent, obstacleProtectionActive, state);
+  const promotionSuspended = isPromotionSuspended(promotionSuspension, PROMOTION_CODE);
   const heroGuide = getHeroGuide({
     jarBroken,
     jarRepairReady,
@@ -205,6 +234,7 @@ export default function App() {
     jarFull,
     pendingCoins,
     obstacleEvent,
+    promotionSuspended,
   });
   const scene = getStageScene({
     jarBroken,
@@ -476,6 +506,27 @@ export default function App() {
       return;
     }
 
+    if (!hasPromotionCode()) {
+      setToast({
+        title: '프로모션 코드가 필요해요',
+        description: '.env에 VITE_PROMOTION_CODE와 지급 금액을 설정해 주세요.',
+      });
+      return;
+    }
+
+    // 프로모션이 멈춘 동안에는 광고부터 태우지 않는다.
+    const suspension = promotionSuspension;
+    if (suspension != null && isPromotionSuspended(suspension, PROMOTION_CODE)) {
+      const blocked = describePromotionFailure(suspension.errorCode);
+      await trackConversionEvent('reward_claim_blocked', {
+        errorCode: suspension.errorCode,
+        suspended: true,
+        beforeAd: true,
+      });
+      setToast({ title: blocked.title, description: blocked.description });
+      return;
+    }
+
     await trackConversionEvent('reward_claim_started', {
       coins: state.coins,
       jarGoal: state.jarGoal,
@@ -487,20 +538,22 @@ export default function App() {
       return;
     }
 
-    if (!hasPromotionCode()) {
-      setToast({
-        title: '프로모션 코드가 필요해요',
-        description: '.env에 VITE_PROMOTION_CODE와 지급 금액을 설정해 주세요.',
-      });
-      return;
-    }
-
     const promotion = await grantPromotionPoint(PROMOTION_CODE, PROMOTION_REWARD_AMOUNT);
     if (!promotion.granted) {
-      setToast({
-        title: '토스 포인트를 지급하지 못했어요',
-        description: promotion.errorCode ? `${promotion.errorCode}: ${promotion.message}` : promotion.message,
+      const failure = describePromotionFailure(promotion.errorCode, promotion.message);
+      await trackConversionEvent('reward_claim_blocked', {
+        errorCode: promotion.errorCode ?? null,
+        suspended: failure.suspended,
+        beforeAd: false,
       });
+
+      if (failure.suspended && promotion.errorCode != null) {
+        const next = createPromotionSuspension(PROMOTION_CODE, promotion.errorCode, new Date().toISOString());
+        setPromotionSuspension(next);
+        await setPersistedValue(PROMOTION_SUSPENSION_STORAGE_KEY, JSON.stringify(next));
+      }
+
+      setToast({ title: failure.title, description: failure.description });
       return;
     }
 
@@ -652,7 +705,11 @@ export default function App() {
 
         <Button
           size="large"
-          disabled={busyAction != null || (!jarBroken && !jarFull && pendingCoins <= 0)}
+          disabled={
+            busyAction != null ||
+            (!jarBroken && jarFull && promotionSuspended) ||
+            (!jarBroken && !jarFull && pendingCoins <= 0)
+          }
           onClick={() => runAction(jarBroken || jarFull ? 'complete' : 'claim', jarBroken || jarFull ? finishJar : claimCoins)}
         >
           {jarBroken
@@ -660,7 +717,9 @@ export default function App() {
               ? '새 항아리 받기'
               : '광고 보고 새 항아리 받기'
             : jarFull
-              ? '광고 보고 항아리 비우기'
+              ? promotionSuspended
+                ? '지금은 포인트 받기를 쉬어요'
+                : '광고 보고 항아리 비우기'
             : pendingCoins > 0
             ? `동전쥐에게 ${formatCoin(pendingCoins)} 받기`
             : obstacleEvent === 'cat_nap'
@@ -1315,6 +1374,7 @@ function getHeroGuide({
   jarFull,
   pendingCoins,
   obstacleEvent,
+  promotionSuspended,
 }: {
   jarBroken: boolean;
   jarRepairReady: boolean;
@@ -1322,6 +1382,7 @@ function getHeroGuide({
   jarFull: boolean;
   pendingCoins: number;
   obstacleEvent: ReturnType<typeof getCurrentObstacleEvent>;
+  promotionSuspended: boolean;
 }) {
   if (jarBroken) {
     return jarRepairReady
@@ -1336,10 +1397,15 @@ function getHeroGuide({
   }
 
   if (jarFull) {
-    return {
-      title: '항아리가 가득 찼어요',
-      description: '광고를 보고 항아리를 비우면 토스 포인트 지급을 요청하고 새 항아리로 다시 모아요.',
-    };
+    return promotionSuspended
+      ? {
+          title: '지금은 포인트 받기를 쉬어요',
+          description: '포인트 지급이 다시 열리면 모아둔 복돈으로 바로 받을 수 있어요.',
+        }
+      : {
+          title: '항아리가 가득 찼어요',
+          description: '광고를 보고 항아리를 비우면 토스 포인트 지급을 요청하고 새 항아리로 다시 모아요.',
+        };
   }
 
   if (obstacleEvent === 'coin_thief') {
