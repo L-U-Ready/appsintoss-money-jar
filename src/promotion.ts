@@ -1,5 +1,11 @@
 export const PROMOTION_SUSPENSION_STORAGE_KEY = 'money-jar:promotion-suspended';
 
+/**
+ * 중단 상태를 영구히 붙잡아두지 않고 이만큼 지나면 한 번 더 시도한다.
+ * 예산을 충전하거나 프로모션을 다시 실행해서 같은 코드가 되살아나는 경우가 있다.
+ */
+export const PROMOTION_RETRY_AFTER_MS = 6 * 60 * 60 * 1000;
+
 export type PromotionSuspension = {
   promotionCode: string;
   errorCode: string;
@@ -82,8 +88,22 @@ export function parsePromotionSuspension(raw: string | null): PromotionSuspensio
   }
 }
 
-export function isPromotionSuspended(suspension: PromotionSuspension | null, promotionCode: string) {
-  return suspension != null && suspension.promotionCode === promotionCode;
+export function isPromotionSuspended(
+  suspension: PromotionSuspension | null,
+  promotionCode: string,
+  now: number = Date.now(),
+) {
+  if (suspension == null || suspension.promotionCode !== promotionCode) {
+    return false;
+  }
+
+  const suspendedAt = Date.parse(suspension.suspendedAt);
+
+  if (!Number.isFinite(suspendedAt)) {
+    return false;
+  }
+
+  return now - suspendedAt < PROMOTION_RETRY_AFTER_MS;
 }
 
 /**

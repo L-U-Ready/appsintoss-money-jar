@@ -130,7 +130,7 @@ export default function App() {
         return;
       }
 
-      // 프로모션 코드가 바뀌었으면 중단 기록을 지우고 다시 지급을 시도한다.
+      // 프로모션 코드가 바뀌었거나 재시도 시간이 지났으면 기록을 지우고 다시 시도한다.
       setPersistedValue(PROMOTION_SUSPENSION_STORAGE_KEY, '');
     });
   }, []);
@@ -226,7 +226,7 @@ export default function App() {
   const obstacleEvent = getCurrentObstacleEvent(state);
   const obstacleProtectionActive = isObstacleProtectionActive(state);
   const obstacleCopy = getObstacleCopy(obstacleEvent, obstacleProtectionActive, state);
-  const promotionSuspended = isPromotionSuspended(promotionSuspension, PROMOTION_CODE);
+  const promotionSuspended = isPromotionSuspended(promotionSuspension, PROMOTION_CODE, now);
   const heroGuide = getHeroGuide({
     jarBroken,
     jarRepairReady,
@@ -565,6 +565,11 @@ export default function App() {
         completedJars: state.completedJars + 1,
         jarBroke: result.jarBroke === true,
       });
+    }
+
+    if (promotionSuspension != null) {
+      setPromotionSuspension(null);
+      await setPersistedValue(PROMOTION_SUSPENSION_STORAGE_KEY, '');
     }
 
     // 테스트 프로모션 코드로 호출하면 실제 포인트가 오가지 않으므로 그대로 알려준다.

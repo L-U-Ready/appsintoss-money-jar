@@ -6,6 +6,7 @@ import {
   isPromotionSuspended,
   isTestPromotionCode,
   parsePromotionSuspension,
+  PROMOTION_RETRY_AFTER_MS,
 } from '../src/promotion.ts';
 
 // 프로모션 자체가 죽은 코드는 지급을 중단시킨다.
@@ -32,12 +33,26 @@ assert.deepEqual(suspension, {
   suspendedAt: '2026-09-08T00:00:00.000Z',
 });
 
-// 같은 코드로는 계속 중단 상태다.
-assert.equal(isPromotionSuspended(suspension, 'LIVE_CODE_A'), true);
+const suspendedAt = Date.parse('2026-09-08T00:00:00.000Z');
+
+// 같은 코드로는 중단 상태를 유지한다.
+assert.equal(isPromotionSuspended(suspension, 'LIVE_CODE_A', suspendedAt + 60_000), true);
 
 // 새 프로모션 코드로 바꾸면 자동으로 재활성화된다.
-assert.equal(isPromotionSuspended(suspension, 'LIVE_CODE_B'), false);
-assert.equal(isPromotionSuspended(null, 'LIVE_CODE_A'), false);
+assert.equal(isPromotionSuspended(suspension, 'LIVE_CODE_B', suspendedAt + 60_000), false);
+assert.equal(isPromotionSuspended(null, 'LIVE_CODE_A', suspendedAt), false);
+
+// 같은 코드라도 재시도 시간이 지나면 한 번 더 시도한다.
+// (예산을 충전해 같은 코드로 되살아나는 경우가 있어 영구 잠금은 위험하다.)
+assert.equal(isPromotionSuspended(suspension, 'LIVE_CODE_A', suspendedAt + PROMOTION_RETRY_AFTER_MS - 1), true);
+assert.equal(isPromotionSuspended(suspension, 'LIVE_CODE_A', suspendedAt + PROMOTION_RETRY_AFTER_MS), false);
+assert.equal(PROMOTION_RETRY_AFTER_MS, 6 * 60 * 60 * 1000);
+
+// 저장된 시각을 읽을 수 없으면 영구 잠금보다 재시도가 낫다.
+assert.equal(
+  isPromotionSuspended({ ...suspension, suspendedAt: 'not a date' }, 'LIVE_CODE_A', suspendedAt),
+  false,
+);
 
 // 저장·복원이 왕복한다.
 assert.deepEqual(parsePromotionSuspension(JSON.stringify(suspension)), suspension);
