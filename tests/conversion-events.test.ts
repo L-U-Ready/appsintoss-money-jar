@@ -13,6 +13,9 @@ assert.deepEqual(CONVERSION_EVENT_NAMES, [
   'ad_watch_for_reward_started',
   'ad_watch_for_reward_completed',
   'reward_claim_blocked',
+  'friend_invite_shared',
+  'review_requested',
+  'other_app_opened',
 ]);
 
 assert.deepEqual(createConversionEventLogParams('reward_claim_started', {

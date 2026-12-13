@@ -7,6 +7,7 @@ import {
   Coins,
   Gift,
   HelpCircle,
+  ExternalLink,
   History,
   Share2,
   ShieldCheck,
@@ -20,17 +21,17 @@ import {
   attachBannerAd,
   getUserHash,
   grantPromotionPoint,
+  openMiniApp,
+  requestMiniAppReview,
   requestRewardNotificationAgreement,
+  shareMiniAppLink,
   showRewardedAd,
-  startFriendInvite,
   trackConversionEvent,
 } from './ait';
 import {
   BANNER_AD_GROUP_ID,
-  CONTACTS_VIRAL_MODULE_ID,
   FEED_AD_GROUP_ID,
   hasBannerAdGroupId,
-  hasContactsViralModuleId,
   hasFeedAdGroupId,
   hasNotificationTemplateCode,
   hasPromotionCode,
@@ -41,6 +42,24 @@ import {
   REWARDED_AD_GROUP_ID,
 } from './config';
 import { getJarProgressReachedEventKey, getJarProgressReachedStorageKey } from './conversion-events';
+import {
+  FRIEND_INVITE_DAILY_LIMIT,
+  FRIEND_INVITE_REWARD,
+  FRIEND_INVITE_TOTAL_LIMIT,
+  getFriendInviteStatus,
+} from './friend-invite';
+import {
+  getMiniAppDeepLink,
+  getPromotableMiniApps,
+  OTHER_MINI_APPS,
+  OtherMiniApp,
+  SELF_APP_NAME,
+} from './other-apps';
+import {
+  parseReviewRequestedAt,
+  REVIEW_REQUEST_STORAGE_KEY,
+  shouldRequestReview,
+} from './review-request';
 import {
   createPromotionSuspension,
   describePromotionFailure,
@@ -68,6 +87,7 @@ import {
   getNextCheckInBonusLabel,
   getSuperMouseBonus,
   getTodayKey,
+  grantFriendInviteReward,
   grantReward,
   isJarBroken,
   isJarRepairReady,
@@ -90,7 +110,15 @@ type RewardEvent = {
   title: string;
   description: string;
   amount?: number;
+  /** 확인을 누른 뒤 리뷰를 부탁해도 되는 만족 순간인지(항아리를 비워 포인트를 받은 직후). */
+  reviewMoment?: boolean;
 };
+
+const OTHER_APPS = getPromotableMiniApps(OTHER_MINI_APPS);
+
+function getInviteMessage(link: string) {
+  return `토스 '돈항아리'에서 동전쥐가 모아 오는 복돈을 같이 모아봐요.\n아래 링크를 누르면 바로 열려요.\n${link}`;
+}
 
 export default function App() {
   const [state, setState] = useState<RewardState | null>(null);
@@ -105,6 +133,7 @@ export default function App() {
   const [now, setNow] = useState(Date.now());
   const loadedUserRef = useRef(false);
   const trackedJarProgressReachedRef = useRef<string | null>(null);
+  const reviewRequestedThisSessionRef = useRef(false);
 
   useEffect(() => {
     if (loadedUserRef.current) {
@@ -227,6 +256,7 @@ export default function App() {
   const obstacleProtectionActive = isObstacleProtectionActive(state);
   const obstacleCopy = getObstacleCopy(obstacleEvent, obstacleProtectionActive, state);
   const promotionSuspended = isPromotionSuspended(promotionSuspension, PROMOTION_CODE, now);
+  const inviteStatus = getFriendInviteStatus(state, todayKey);
   const heroGuide = getHeroGuide({
     jarBroken,
     jarRepairReady,
@@ -388,39 +418,88 @@ export default function App() {
   };
 
   const inviteFriend = async () => {
-    if (!hasContactsViralModuleId()) {
+    const inviteStatus = getFriendInviteStatus(state, todayKey);
+    const canReward = inviteStatus.available && !jarFull && !jarBroken;
+    const shared = await shareMiniAppLink(getMiniAppDeepLink(SELF_APP_NAME), getInviteMessage);
+
+    if (shared.status !== 'shared') {
       setToast({
-        title: '공유 리워드 설정이 필요해요',
-        description: '.env에 VITE_CONTACTS_VIRAL_MODULE_ID를 설정하면 공유 보상이 연결돼요.',
+        title: '공유 화면을 열지 못했어요',
+        description: '토스앱을 최신 버전으로 업데이트한 뒤 다시 시도해 주세요.',
       });
       return;
     }
 
-    const reward = await startFriendInvite(CONTACTS_VIRAL_MODULE_ID);
-    if (!reward.completed) {
-      setToast({
-        title: '공유 보상이 완료되지 않았어요',
-        description: '공유 완료 이벤트가 확인되면 보너스 복돈을 받을 수 있어요.',
-      });
-      return;
-    }
-
-    const coins = Math.max(Number(reward.amount) || 300, 300);
-    const result = await grantReward(state, {
-      reason: 'friend_invite',
-      rewardKey: `${getTodayKey()}:friend_invite`,
-      amount: coins,
+    await trackConversionEvent('friend_invite_shared', {
+      rewarded: canReward,
+      todayCount: inviteStatus.todayCount,
+      totalCount: inviteStatus.totalCount,
+      isMock: shared.isMock,
     });
 
+    if (!canReward) {
+      setToast({
+        title: '친구에게 링크를 보냈어요',
+        description: !inviteStatus.available
+          ? inviteStatus.blockedBy === 'total_limit'
+            ? '친구 초대 복돈은 모두 받았어요. 알려주셔서 고마워요.'
+            : '오늘 초대 복돈은 이미 받았어요. 내일 또 받을 수 있어요.'
+          : '항아리를 비운 뒤에 초대 복돈을 받을 수 있어요.',
+      });
+      return;
+    }
+
+    const result = await grantFriendInviteReward(state, todayKey);
     setState(result.state);
     setToast({
-      title: result.granted ? `공유 보너스 ${formatCoin(coins)}` : '지금 받을 수 있는 공간이 없어요',
+      title: result.granted ? `초대 복돈 ${formatCoin(result.amount)}을 받았어요` : '친구에게 링크를 보냈어요',
       description: result.granted
-        ? reward.isMock
-          ? '브라우저에서는 테스트 보상으로 처리했어요.'
-          : '공유 완료 이벤트가 확인됐어요.'
-        : '먼저 항아리를 교체한 뒤 다시 받아주세요.',
+        ? shared.isMock
+          ? '브라우저에서는 테스트 공유로 처리했어요.'
+          : '친구가 링크를 누르면 토스에서 돈항아리가 열려요.'
+        : '항아리를 비운 뒤에 초대 복돈을 받을 수 있어요.',
     });
+  };
+
+  const openOtherApp = async (app: OtherMiniApp) => {
+    await trackConversionEvent('other_app_opened', { appName: app.appName });
+    const opened = await openMiniApp(getMiniAppDeepLink(app.appName));
+    if (!opened) {
+      setToast({
+        title: `${app.title}을 열지 못했어요`,
+        description: '잠시 뒤 다시 시도해 주세요.',
+      });
+    }
+  };
+
+  const closeRewardEvent = async () => {
+    const event = rewardEvent;
+    setRewardEvent(null);
+
+    if (event?.reviewMoment !== true) {
+      return;
+    }
+
+    // 포인트를 받은 직후, 사용자가 결과를 확인하고 닫았을 때만 부탁한다.
+    // 노출 여부·작성 여부와 관계없이 다음 흐름은 그대로 이어진다.
+    const lastRequestedAt = parseReviewRequestedAt(await getPersistedValue(REVIEW_REQUEST_STORAGE_KEY));
+    if (
+      !shouldRequestReview({
+        requestedThisSession: reviewRequestedThisSessionRef.current,
+        lastRequestedAt,
+        jarBroke: false,
+        now: Date.now(),
+      })
+    ) {
+      return;
+    }
+
+    reviewRequestedThisSessionRef.current = true;
+    const status = await requestMiniAppReview();
+    if (status === 'requested') {
+      await setPersistedValue(REVIEW_REQUEST_STORAGE_KEY, new Date().toISOString());
+      await trackConversionEvent('review_requested', { completedJars: state.completedJars });
+    }
   };
 
   const claimCheckIn = async () => {
@@ -587,6 +666,7 @@ export default function App() {
           : testPayout
             ? '테스트 지급으로 처리했어요. 실제 포인트는 지급되지 않고, 새 항아리로 다시 모을 수 있어요.'
             : '토스 포인트 지급 요청이 완료됐고 새 항아리로 다시 모을 수 있어요.',
+        reviewMoment: !result.jarBroke,
       });
     }
     setToast({
@@ -768,6 +848,14 @@ export default function App() {
         />
       </section>
 
+      <FriendInviteCard
+        status={inviteStatus}
+        jarBlocked={jarFull || jarBroken}
+        busy={busyAction != null}
+        loading={busyAction === 'invite'}
+        onClick={() => runAction('invite', inviteFriend)}
+      />
+
       <section className="missionList">
         {obstacleCopy != null ? (
           <MissionRow
@@ -780,15 +868,6 @@ export default function App() {
             onClick={() => runAction('boost', clearObstacleWithAd)}
           />
         ) : null}
-        <MissionRow
-          icon={<Share2 size={22} />}
-          title="친구에게 공유하기"
-          description={state.invitedToday ? '오늘 공유 보상 완료' : '공유 완료 시 보너스 복돈을 받아요'}
-          actionLabel={state.invitedToday ? '완료' : '공유'}
-          disabled={state.invitedToday || busyAction != null}
-          loading={busyAction === 'invite'}
-          onClick={() => runAction('invite', inviteFriend)}
-        />
         <MissionRow
           icon={<CalendarCheck size={22} />}
           title="오늘 출석 보상"
@@ -860,6 +939,31 @@ export default function App() {
         )}
       </section>
 
+      {OTHER_APPS.length > 0 ? (
+        <section className="otherApps" aria-label="이 제작자의 다른 미니앱">
+          <div className="sectionTitle">
+            <h2>이 제작자의 다른 미니앱</h2>
+          </div>
+          <p className="otherAppsNotice">누르면 돈항아리를 나가 다른 미니앱으로 이동해요.</p>
+          <ul>
+            {OTHER_APPS.map((app) => (
+              <li key={app.appName}>
+                <button type="button" disabled={busyAction != null} onClick={() => openOtherApp(app)}>
+                  <span>
+                    <strong>{app.title}</strong>
+                    <small>{app.description}</small>
+                  </span>
+                  <em>
+                    다른 앱으로 이동
+                    <ExternalLink size={15} aria-hidden="true" />
+                  </em>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
       <TossBannerAd
         adGroupId={BANNER_AD_GROUP_ID}
         enabled={hasBannerAdGroupId()}
@@ -916,7 +1020,7 @@ export default function App() {
       ) : null}
 
       {rewardEvent != null ? (
-        <RewardEventModal event={rewardEvent} onClose={() => setRewardEvent(null)} />
+        <RewardEventModal event={rewardEvent} onClose={() => void closeRewardEvent()} />
       ) : null}
     </main>
   );
@@ -1291,6 +1395,47 @@ function BoostCard({ icon, title, description, badge, disabled, loading, onClick
   );
 }
 
+function FriendInviteCard({
+  status,
+  jarBlocked,
+  busy,
+  loading,
+  onClick,
+}: {
+  status: ReturnType<typeof getFriendInviteStatus>;
+  jarBlocked: boolean;
+  busy: boolean;
+  loading: boolean;
+  onClick: () => void;
+}) {
+  const rewardLeft = status.available && !jarBlocked;
+  const note = !status.available
+    ? status.blockedBy === 'total_limit'
+      ? `초대 복돈 ${FRIEND_INVITE_TOTAL_LIMIT}번을 모두 받았어요`
+      : '오늘 초대 복돈을 받았어요 · 내일 또 받을 수 있어요'
+    : jarBlocked
+      ? '항아리를 비운 뒤에 초대 복돈을 받을 수 있어요'
+      : `하루 ${FRIEND_INVITE_DAILY_LIMIT}번 · 지금까지 ${status.totalCount}/${FRIEND_INVITE_TOTAL_LIMIT}번 받았어요`;
+
+  return (
+    <section className="inviteCard" aria-label="친구 초대">
+      <div className="inviteHead">
+        <span className="inviteIcon" aria-hidden="true">
+          <Share2 size={24} />
+        </span>
+        <div>
+          <h2>친구에게 돈항아리 알려주기</h2>
+          <p>링크를 보내면 복돈 {formatCoin(FRIEND_INVITE_REWARD)}을 드려요</p>
+        </div>
+      </div>
+      <p className="inviteNote">{note}</p>
+      <Button size="large" display="block" disabled={busy || loading} onClick={onClick}>
+        {loading ? '처리 중' : rewardLeft ? `친구에게 보내고 ${formatCoin(FRIEND_INVITE_REWARD)} 받기` : '친구에게 링크 보내기'}
+      </Button>
+    </section>
+  );
+}
+
 type MissionRowProps = {
   icon: React.ReactNode;
   title: string;
@@ -1329,7 +1474,7 @@ function getReasonLabel(reason: string) {
     case 'obstacle_event':
       return '방해 이벤트 해결';
     case 'friend_invite':
-      return '친구 공유 보상';
+      return '친구 초대 복돈';
     case 'jar_completed':
       return '돈항아리 완성';
     case 'daily_check_in':
