@@ -1,4 +1,5 @@
 import { isTestPromotionCode } from './promotion';
+import { RewardedAdController, type RewardedAdOutcome } from './rewarded-ad';
 import { isSdkFunctionSupported } from './sdk-support';
 import {
   createConversionEventLogParams,
@@ -11,16 +12,6 @@ type AnonymousKeyResult =
   | 'INVALID_CATEGORY'
   | 'ERROR'
   | undefined;
-
-type FullScreenAdEvent =
-  | { type: 'requested' }
-  | { type: 'show' }
-  | { type: 'impression' }
-  | { type: 'clicked' }
-  | { type: 'dismissed' }
-  | { type: 'failedToShow' }
-  | { type: 'loaded' }
-  | { type: 'userEarnedReward'; data?: { unitType: string; unitAmount: number } };
 
 type NotificationAgreementEvent =
   | { type: 'newAgreement' }
@@ -39,7 +30,7 @@ type PromotionRewardStatus =
 
 const DEV_USER_HASH_KEY = 'money-jar:dev-user-hash';
 const SDK_TIMEOUT_MS = 15_000;
-const AD_SHOW_TIMEOUT_MS = 60_000;
+const AD_SHOW_TIMEOUT_MS = 90_000;
 let tossAdsInitializePromise: Promise<boolean> | null = null;
 let frameworkPromise: Promise<Record<string, any> | null> | null = null;
 
@@ -94,74 +85,87 @@ export async function trackConversionEvent(
   await Promise.resolve(eventLog(createConversionEventLogParams(eventName, params))).catch(() => undefined);
 }
 
-export async function showRewardedAd(adGroupId: string) {
-  const framework = await loadFramework();
-  const loadFullScreenAd = framework?.loadFullScreenAd;
-  const showFullScreenAd = framework?.showFullScreenAd;
+const AD_RESTRICTED_STORAGE_PREFIX = 'money-jar:ad-restricted:';
+const rewardedAdControllers = new Map<string, Promise<RewardedAdController | null>>();
 
-  // Apps-in-Toss uses the same full-screen API for interstitial and rewarded ads.
-  // The ad group determines the type; rewards are granted only after userEarnedReward.
-  if (!isSdkFunctionSupported(loadFullScreenAd) || !isSdkFunctionSupported(showFullScreenAd)) {
-    return getMockRewardedAdResult();
+function readAdRestrictedAt(adGroupId: string) {
+  try {
+    return localStorage.getItem(`${AD_RESTRICTED_STORAGE_PREFIX}${adGroupId}`);
+  } catch {
+    return null;
+  }
+}
+
+function writeAdRestrictedAt(adGroupId: string, value: string | null) {
+  try {
+    if (value == null) {
+      localStorage.removeItem(`${AD_RESTRICTED_STORAGE_PREFIX}${adGroupId}`);
+    } else {
+      localStorage.setItem(`${AD_RESTRICTED_STORAGE_PREFIX}${adGroupId}`, value);
+    }
+  } catch {
+    // 저장하지 못해도 이번 실행 안에서는 controller가 상태를 들고 있다.
+  }
+}
+
+/**
+ * 보상형 광고 controller. SDK가 광고를 지원하지 않는 환경(일반 브라우저, 오래된 토스앱)이면 null.
+ * 앱을 열 때 preload()를 불러 두면 1005(제한된 지면)를 버튼을 누르기 전에 알 수 있다.
+ */
+export function getRewardedAdController(adGroupId: string) {
+  const cached = rewardedAdControllers.get(adGroupId);
+
+  if (cached != null) {
+    return cached;
   }
 
-  const loaded = await withTimeout(new Promise<void>((resolve, reject) => {
-    const unregister = loadFullScreenAd({
-      options: { adGroupId },
-      onEvent: (event: FullScreenAdEvent) => {
-        if (event.type === 'loaded') {
-          unregister();
-          resolve();
-        }
-      },
-      onError: reject,
-    });
-  }), SDK_TIMEOUT_MS).then(
-    () => true,
-    () => false,
-  );
+  const created = loadFramework().then((framework) => {
+    const loadFullScreenAd = framework?.loadFullScreenAd;
+    const showFullScreenAd = framework?.showFullScreenAd;
 
-  if (!loaded) {
-    return getMockRewardedAdResult();
+    // 브릿지가 없으면 isSupported()가 false 대신 예외를 던지므로 isSdkFunctionSupported로 감싼다.
+    if (
+      adGroupId.trim().length === 0 ||
+      !isSdkFunctionSupported(loadFullScreenAd) ||
+      !isSdkFunctionSupported(showFullScreenAd)
+    ) {
+      return null;
+    }
+
+    return new RewardedAdController({
+      adGroupId,
+      load: (params) => loadFullScreenAd(params),
+      show: (params) => showFullScreenAd(params),
+      now: () => Date.now(),
+      setTimer: (fn, ms) => window.setTimeout(fn, ms),
+      clearTimer: (id) => window.clearTimeout(id as number),
+      readRestrictedAt: () => readAdRestrictedAt(adGroupId),
+      writeRestrictedAt: (value) => writeAdRestrictedAt(adGroupId, value),
+      showTimeoutMs: AD_SHOW_TIMEOUT_MS,
+    });
+  });
+
+  rewardedAdControllers.set(adGroupId, created);
+  return created;
+}
+
+/**
+ * 보상형 광고를 띄운다. 보상은 outcome이 'earned'(userEarnedReward를 받음)일 때만 준다.
+ * dismissed만 받고 userEarnedReward가 없으면 'not_earned'다.
+ */
+export async function showRewardedAd(adGroupId: string): Promise<{ outcome: RewardedAdOutcome; isMock: boolean }> {
+  const controller = await getRewardedAdController(adGroupId);
+
+  if (controller == null) {
+    if (import.meta.env.DEV) {
+      await wait(700);
+      return { outcome: 'earned', isMock: true };
+    }
+
+    return { outcome: 'unavailable', isMock: false };
   }
 
-  return withTimeout(new Promise<{ earned: boolean; isMock: boolean }>((resolve, reject) => {
-    let settled = false;
-    let unregister = () => {};
-    const settle = (result: { earned: boolean; isMock: boolean }) => {
-      if (settled) {
-        return;
-      }
-
-      settled = true;
-      unregister();
-      resolve(result);
-    };
-
-    unregister = showFullScreenAd({
-      options: { adGroupId },
-      onEvent: (event: FullScreenAdEvent) => {
-        if (event.type === 'userEarnedReward') {
-          settle({ earned: true, isMock: false });
-        }
-
-        if (event.type === 'dismissed') {
-          // Some Toss WebView builds do not deliver userEarnedReward reliably.
-          // Treat a displayed-and-dismissed rewarded ad as completed unless it explicitly failed.
-          settle({ earned: true, isMock: false });
-        }
-
-        if (event.type === 'failedToShow') {
-          settle({ earned: false, isMock: false });
-        }
-      },
-      onError: (error: unknown) => {
-        settled = true;
-        unregister();
-        reject(error);
-      },
-    });
-  }), AD_SHOW_TIMEOUT_MS).catch(getMockRewardedAdResult);
+  return { outcome: await controller.show(), isMock: false };
 }
 
 export type ShareLinkResult = { status: 'shared' | 'unavailable'; isMock: boolean };
@@ -383,14 +387,6 @@ function wait(ms: number) {
   return new Promise((resolve) => {
     window.setTimeout(resolve, ms);
   });
-}
-
-function getMockRewardedAdResult() {
-  if (import.meta.env.DEV) {
-    return wait(700).then(() => ({ earned: true, isMock: true }));
-  }
-
-  return { earned: false, isMock: false };
 }
 
 function createId() {
