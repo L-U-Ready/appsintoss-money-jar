@@ -87,7 +87,7 @@ npm test
 npm run dev
 ```
 
-앱인토스 샌드박스에서는 `granite.config.ts`의 `appName`인 `money-jar`를 사용합니다.
+앱인토스 샌드박스에서는 `apps-in-toss.config.ts`의 `appName`인 `money-jar`를 사용합니다.
 
 ## 앱인토스 연동 포인트
 
