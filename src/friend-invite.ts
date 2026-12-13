@@ -2,9 +2,9 @@
 // 보상은 토스 포인트가 아니라 앱 안 재화(복돈)로만 준다. 포인트 지급 비용을 늘리지 않기 위해서다.
 //
 // 공유 시트(Share.sendMessage)는 사용자가 취소해도 resolve되어 실제로 보냈는지 알 수 없다.
-// 그래서 횟수를 하루 1번, 누적 30번으로 묶어 예전 공유 보상(하루 1번 300닢)과 비용을 같게 둔다.
+// 그래서 횟수를 하루 1번, 누적 30번으로 묶는다. 금액은 오너 결정으로 100닢(예전 공유 보상 300닢보다 적다).
 
-export const FRIEND_INVITE_REWARD = 300;
+export const FRIEND_INVITE_REWARD = 100;
 export const FRIEND_INVITE_DAILY_LIMIT = 1;
 export const FRIEND_INVITE_TOTAL_LIMIT = 30;
 

@@ -9,8 +9,8 @@ import {
   recordFriendInvite,
 } from '../src/friend-invite.ts';
 
-// 보상은 복돈이고, 하루 1번이라 예전 공유 보상(하루 1번 300닢)과 비용이 같다.
-assert.equal(FRIEND_INVITE_REWARD, 300);
+// 보상은 복돈 100닢(오너 결정)이고, 하루 1번·누적 30번으로 제한한다.
+assert.equal(FRIEND_INVITE_REWARD, 100);
 assert.equal(FRIEND_INVITE_DAILY_LIMIT, 1);
 assert.equal(FRIEND_INVITE_TOTAL_LIMIT, 30);
 
