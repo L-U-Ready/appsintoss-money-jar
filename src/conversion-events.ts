@@ -5,6 +5,9 @@ export const CONVERSION_EVENT_NAMES = [
   'ad_watch_for_reward_started',
   'ad_watch_for_reward_completed',
   'reward_claim_blocked',
+  'friend_invite_shared',
+  'review_requested',
+  'other_app_opened',
 ] as const;
 
 export type ConversionEventName = (typeof CONVERSION_EVENT_NAMES)[number];

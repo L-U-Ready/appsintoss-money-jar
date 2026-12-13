@@ -22,14 +22,6 @@ type FullScreenAdEvent =
   | { type: 'loaded' }
   | { type: 'userEarnedReward'; data?: { unitType: string; unitAmount: number } };
 
-type ContactsViralEvent = {
-  type: 'sendViral';
-  data: {
-    rewardAmount: number;
-    rewardUnit: string;
-  };
-};
-
 type NotificationAgreementEvent =
   | { type: 'newAgreement' }
   | { type: 'alreadyAgreed' }
@@ -172,45 +164,80 @@ export async function showRewardedAd(adGroupId: string) {
   }), AD_SHOW_TIMEOUT_MS).catch(getMockRewardedAdResult);
 }
 
-export async function startFriendInvite(moduleId: string) {
-  const framework = await loadFramework();
-  const contactsViral = framework?.contactsViral;
+export type ShareLinkResult = { status: 'shared' | 'unavailable'; isMock: boolean };
 
-  if (typeof contactsViral !== 'function') {
+/**
+ * 공식 '미니앱 공유 링크'(Share.createLink)로 돈항아리 링크를 만들어 공유 시트(Share.sendMessage)로 보낸다.
+ * 이 링크로 토스 밖에서 들어온 방문은 자연 유입으로 집계된다(콘솔 공지 2026-12-11).
+ * 공유 시트는 사용자가 취소해도 resolve되므로 'shared'는 "시트를 열었다"는 뜻이다.
+ */
+export async function shareMiniAppLink(deepLink: string, message: (link: string) => string): Promise<ShareLinkResult> {
+  const framework = await loadFramework();
+  const Share = framework?.Share;
+  const createLink = Share?.createLink ?? framework?.getTossShareLink;
+  const sendMessage = Share?.sendMessage ?? framework?.share;
+
+  if (typeof createLink !== 'function' || typeof sendMessage !== 'function') {
     if (import.meta.env.DEV) {
-      await wait(500);
-      return { amount: 300, unit: 'bokdon', isMock: true, completed: true };
+      await wait(300);
+      return { status: 'shared', isMock: true };
     }
 
-    return { amount: 0, unit: 'bokdon', isMock: false, completed: false };
+    return { status: 'unavailable', isMock: false };
   }
 
-  return withTimeout(new Promise<{ amount: number; unit: string; isMock: boolean; completed: boolean }>((resolve, reject) => {
-    const unregister = contactsViral({
-      options: { moduleId },
-      onEvent: (event: ContactsViralEvent) => {
-        if (event.type === 'sendViral') {
-          unregister?.();
-          resolve({
-            amount: event.data.rewardAmount,
-            unit: event.data.rewardUnit,
-            isMock: false,
-            completed: true,
-          });
-        }
-      },
-      onError: (error: unknown) => {
-        unregister?.();
-        reject(error);
-      },
-    });
-  }), SDK_TIMEOUT_MS).catch(() => {
-    if (import.meta.env.DEV) {
-      return { amount: 300, unit: 'bokdon', isMock: true, completed: true };
+  try {
+    const link = (await withTimeout(
+      Share?.createLink != null ? Share.createLink({ path: deepLink }) : createLink(deepLink),
+      SDK_TIMEOUT_MS,
+    )) as string;
+
+    if (typeof link !== 'string' || link.length === 0) {
+      return { status: 'unavailable', isMock: false };
     }
 
-    return { amount: 0, unit: 'bokdon', isMock: false, completed: false };
-  });
+    await sendMessage({ message: message(link) });
+    return { status: 'shared', isMock: false };
+  } catch {
+    return { status: 'unavailable', isMock: false };
+  }
+}
+
+/**
+ * 앱인토스 리뷰 요청(Review.request). 토스가 피로도 정책으로 화면을 안 띄워도 정상 resolve되고,
+ * 리뷰를 남겼는지는 알 수 없다. 그래서 결과에 따라 보상이나 화면 흐름을 바꾸지 않는다.
+ */
+export async function requestMiniAppReview(): Promise<'requested' | 'unsupported' | 'failed'> {
+  const framework = await loadFramework();
+  const request = framework?.Review?.request ?? framework?.requestReview;
+
+  if (!isSdkFunctionSupported(request)) {
+    return 'unsupported';
+  }
+
+  try {
+    await withTimeout(Promise.resolve(request()), SDK_TIMEOUT_MS * 4);
+    return 'requested';
+  } catch {
+    return 'failed';
+  }
+}
+
+/** 같은 워크스페이스의 다른 미니앱을 intoss:// 딥링크로 연다(Device.openURL). */
+export async function openMiniApp(deepLink: string) {
+  const framework = await loadFramework();
+  const openURL = framework?.Device?.openURL ?? framework?.openURL;
+
+  if (typeof openURL !== 'function') {
+    return false;
+  }
+
+  try {
+    await openURL(deepLink);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function requestRewardNotificationAgreement(templateCode: string) {

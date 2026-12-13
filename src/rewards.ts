@@ -16,6 +16,13 @@ import {
   ObstacleEvent,
   resolveObstacleEvent,
 } from './reward-events';
+import {
+  FRIEND_INVITE_REWARD,
+  getFriendInviteRewardKey,
+  getFriendInviteStatus,
+  migrateFriendInviteProgress,
+  recordFriendInvite,
+} from './friend-invite';
 
 export type RewardReason =
   | 'claim'
@@ -58,6 +65,9 @@ export type RewardState = {
   obstacleEventStartedAt: string | null;
   openedGoldenJarToday: boolean;
   invitedToday: boolean;
+  friendInviteDate: string | null;
+  friendInvitesToday: number;
+  friendInviteTotal: number;
   completedJars: number;
   ledger: RewardLedgerItem[];
 };
@@ -106,6 +116,9 @@ export function createInitialState(userHash: string): RewardState {
     obstacleEventStartedAt: null,
     openedGoldenJarToday: false,
     invitedToday: false,
+    friendInviteDate: null,
+    friendInvitesToday: 0,
+    friendInviteTotal: 0,
     completedJars: 0,
     ledger: [],
   };
@@ -158,7 +171,8 @@ export async function loadRewardState(userHash: string): Promise<RewardState> {
     obstacleEvent: hasObstacleMarker ? (saved.obstacleEvent ?? saved.wobbleEvent ?? null) : null,
     obstacleEventStartedAt: saved.obstacleEventStartedAt ?? saved.wobbleEventStartedAt ?? null,
     openedGoldenJarToday: migratedLedger.some((item) => item.rewardKey === `${today}:golden_jar`),
-    invitedToday: migratedLedger.some((item) => item.rewardKey === `${today}:friend_invite`),
+    invitedToday: migratedLedger.some((item) => item.rewardKey.startsWith(`${today}:friend_invite`)),
+    ...migrateFriendInviteProgress(saved, migratedLedger, today),
     completedJars: saved.completedJars ?? saved.completedTowers ?? 0,
     ledger: migratedLedger,
   };
@@ -219,6 +233,27 @@ export async function grantReward(
 
   await saveRewardState(next);
   return { state: next, granted: true };
+}
+
+export async function grantFriendInviteReward(state: RewardState, today = getTodayKey()) {
+  const status = getFriendInviteStatus(state, today);
+  if (!status.available) {
+    return { state, granted: false, amount: 0, blockedBy: status.blockedBy };
+  }
+
+  const result = await grantReward(state, {
+    reason: 'friend_invite',
+    rewardKey: getFriendInviteRewardKey(today, status.todayCount),
+    amount: FRIEND_INVITE_REWARD,
+  });
+
+  if (!result.granted) {
+    return { state, granted: false, amount: 0, blockedBy: 'jar_full' as const };
+  }
+
+  const next = recordFriendInvite(result.state, today);
+  await saveRewardState(next);
+  return { state: next, granted: true, amount: result.state.coins - state.coins, blockedBy: null };
 }
 
 export async function claimDailyCheckIn(state: RewardState, today = getTodayKey()) {
