@@ -18,7 +18,14 @@ import {
 } from 'lucide-react';
 import { Button } from '@toss/tds-mobile';
 import {
+  areAdFeaturesVisible,
+  getAdBlockedCopy,
+  getRewardedAdMode,
+  shouldProceedAfterAd,
+} from './ad-policy';
+import {
   attachBannerAd,
+  getRewardedAdController,
   getUserHash,
   grantPromotionPoint,
   openMiniApp,
@@ -41,6 +48,7 @@ import {
   PROMOTION_REWARD_AMOUNT,
   REWARDED_AD_GROUP_ID,
 } from './config';
+import type { RewardedAdStatus } from './rewarded-ad';
 import { getJarProgressReachedEventKey, getJarProgressReachedStorageKey } from './conversion-events';
 import {
   FRIEND_INVITE_DAILY_LIMIT,
@@ -100,6 +108,9 @@ import {
 } from './rewards';
 import { getPersistedValue, setPersistedValue } from './storage';
 
+const isDev = import.meta.env.DEV;
+const rewardedAdMode = getRewardedAdMode(hasRewardedAdGroupId(), isDev);
+
 type Toast = {
   title: string;
   description: string;
@@ -131,6 +142,7 @@ export default function App() {
   const [rewardEvent, setRewardEvent] = useState<RewardEvent | null>(null);
   const [promotionSuspension, setPromotionSuspension] = useState<PromotionSuspension | null>(null);
   const [now, setNow] = useState(Date.now());
+  const [adStatus, setAdStatus] = useState<RewardedAdStatus | 'unsupported' | null>(null);
   const loadedUserRef = useRef(false);
   const trackedJarProgressReachedRef = useRef<string | null>(null);
   const reviewRequestedThisSessionRef = useRef(false);
@@ -162,6 +174,35 @@ export default function App() {
       // 프로모션 코드가 바뀌었거나 재시도 시간이 지났으면 기록을 지우고 다시 시도한다.
       setPersistedValue(PROMOTION_SUSPENSION_STORAGE_KEY, '');
     });
+  }, []);
+
+  // 보상형 광고를 미리 불러 둔다. 1005(제한된 지면)면 누르기 전에 광고 버튼이 숨는다.
+  useEffect(() => {
+    if (rewardedAdMode !== 'live') {
+      return;
+    }
+
+    let unsubscribe: (() => void) | undefined;
+    let cancelled = false;
+    getRewardedAdController(REWARDED_AD_GROUP_ID).then((controller) => {
+      if (cancelled) {
+        return;
+      }
+
+      if (controller == null) {
+        setAdStatus('unsupported');
+        return;
+      }
+
+      setAdStatus(controller.getStatus());
+      unsubscribe = controller.subscribe(setAdStatus);
+      controller.preload();
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
   }, []);
 
   useEffect(() => {
@@ -254,7 +295,8 @@ export default function App() {
   const checkInRewardAmount = getDailyCheckInRewardAmount(state.streak);
   const obstacleEvent = getCurrentObstacleEvent(state);
   const obstacleProtectionActive = isObstacleProtectionActive(state);
-  const obstacleCopy = getObstacleCopy(obstacleEvent, obstacleProtectionActive, state);
+  const adFeaturesVisible = areAdFeaturesVisible(rewardedAdMode, adStatus, isDev);
+  const obstacleCopy = getObstacleCopy(obstacleEvent, obstacleProtectionActive, state, adFeaturesVisible);
   const promotionSuspended = isPromotionSuspended(promotionSuspension, PROMOTION_CODE, now);
   const inviteStatus = getFriendInviteStatus(state, todayKey);
   const heroGuide = getHeroGuide({
@@ -265,6 +307,7 @@ export default function App() {
     pendingCoins,
     obstacleEvent,
     promotionSuspended,
+    adFeaturesVisible,
   });
   const scene = getStageScene({
     jarBroken,
@@ -320,7 +363,7 @@ export default function App() {
       return;
     }
 
-    const ad = await playRewardedAd('super_mouse');
+    const ad = await playRewardedAd('super_mouse', false);
     if (!ad) {
       return;
     }
@@ -366,7 +409,7 @@ export default function App() {
       return;
     }
 
-    const ad = await playRewardedAd('golden_jar');
+    const ad = await playRewardedAd('golden_jar', true);
     if (!ad) {
       return;
     }
@@ -396,7 +439,7 @@ export default function App() {
   };
 
   const clearObstacleWithAd = async () => {
-    const ad = await playRewardedAd('obstacle_clear');
+    const ad = await playRewardedAd('obstacle_clear', false);
     if (!ad) {
       return;
     }
@@ -562,7 +605,7 @@ export default function App() {
   const finishJar = async () => {
     if (jarBroken) {
       if (!jarRepairReady) {
-        const ad = await playRewardedAd('jar_repair');
+        const ad = await playRewardedAd('jar_repair', true);
         if (!ad) {
           return;
         }
@@ -572,7 +615,7 @@ export default function App() {
       setState(next);
       setToast({
         title: '새 항아리로 바꿨어요',
-        description: jarRepairReady ? '다시 복돈을 모을 수 있어요.' : '광고를 보고 바로 새 항아리를 받았어요.',
+        description: jarRepairReady || !adFeaturesVisible ? '다시 복돈을 모을 수 있어요.' : '광고를 보고 바로 새 항아리를 받았어요.',
       });
       return;
     }
@@ -612,7 +655,7 @@ export default function App() {
       completedJars: state.completedJars,
     });
 
-    const ad = await playRewardedAd('jar_completion');
+    const ad = await playRewardedAd('jar_completion', true);
     if (!ad) {
       return;
     }
@@ -676,7 +719,9 @@ export default function App() {
           : '토스 포인트 지급 요청 완료'
         : '아직 항아리가 덜 찼어요',
       description: result.jarBroke
-        ? '항아리를 바꾸다 깨뜨려버렸어요. 광고를 보면 바로 새 항아리로 바꿀 수 있어요.'
+        ? adFeaturesVisible
+          ? '항아리를 바꾸다 깨뜨려버렸어요. 광고를 보면 바로 새 항아리로 바꿀 수 있어요.'
+          : '항아리를 바꾸다 깨뜨려버렸어요. 새 항아리 받기를 눌러 주세요.'
         : result.completed
           ? testPayout
             ? '테스트 코드라 실제 포인트는 지급되지 않았어요.'
@@ -685,13 +730,27 @@ export default function App() {
     });
   };
 
-  const playRewardedAd = async (placement: string) => {
-    if (!hasRewardedAdGroupId()) {
+  /**
+   * 보상형 광고를 띄운다. true면 보상을 주거나 다음 단계로 진행한다.
+   * 보상은 userEarnedReward를 받았을 때만 준다. 중간에 닫으면 false다.
+   * allowWithoutAd: 광고를 띄울 수 없을 때(ID 없음, 1005, 재고 부족, 표시 실패)도 진행해야 하는 기능.
+   */
+  const playRewardedAd = async (placement: string, allowWithoutAd: boolean) => {
+    if (!adFeaturesVisible) {
+      if (!allowWithoutAd) {
+        setToast(getAdBlockedCopy('unavailable'));
+      }
+
+      return allowWithoutAd;
+    }
+
+    if (isDev && rewardedAdMode === 'dev-skip') {
+      // 개발 서버에서만 온다. 출시 빌드에서 ID가 없으면 adFeaturesVisible이 false다.
       setToast({
-        title: '광고 그룹 ID가 필요해요',
-        description: '.env에 VITE_REWARDED_AD_GROUP_ID를 설정하면 실제 광고가 연결돼요.',
+        title: '[개발] 광고 그룹 ID 없이 진행해요',
+        description: '.env에 VITE_REWARDED_AD_GROUP_ID를 넣으면 실제 광고가 떠요.',
       });
-      return false;
+      return true;
     }
 
     await trackConversionEvent('ad_watch_for_reward_started', {
@@ -699,22 +758,22 @@ export default function App() {
       adGroupId: REWARDED_AD_GROUP_ID,
     });
 
-    const ad = await showRewardedAd(REWARDED_AD_GROUP_ID);
-    if (!ad.earned) {
-      setToast({
-        title: '광고 시청이 완료되지 않았어요',
-        description: '보상 조건을 충족하면 복돈을 받을 수 있어요.',
+    const { outcome, isMock } = await showRewardedAd(REWARDED_AD_GROUP_ID);
+
+    if (outcome === 'earned') {
+      await trackConversionEvent('ad_watch_for_reward_completed', {
+        placement,
+        adGroupId: REWARDED_AD_GROUP_ID,
+        isMock,
       });
-      return false;
     }
 
-    await trackConversionEvent('ad_watch_for_reward_completed', {
-      placement,
-      adGroupId: REWARDED_AD_GROUP_ID,
-      isMock: ad.isMock,
-    });
+    if (shouldProceedAfterAd(outcome, allowWithoutAd)) {
+      return true;
+    }
 
-    return true;
+    setToast(getAdBlockedCopy(outcome));
+    return false;
   };
 
   return (
@@ -806,11 +865,15 @@ export default function App() {
           {jarBroken
             ? jarRepairReady
               ? '새 항아리 받기'
-              : '광고 보고 새 항아리 받기'
+              : adFeaturesVisible
+                ? '광고 보고 새 항아리 받기'
+                : '새 항아리 받기'
             : jarFull
               ? promotionSuspended
                 ? '지금은 포인트 받기를 쉬어요'
-                : '광고 보고 항아리 비우기'
+                : adFeaturesVisible
+                  ? '광고 보고 항아리 비우기'
+                  : '항아리 비우기'
             : pendingCoins > 0
             ? `동전쥐에게 ${formatCoin(pendingCoins)} 받기`
             : obstacleEvent === 'cat_nap'
@@ -821,16 +884,18 @@ export default function App() {
         </Button>
       </section>
 
-      <section className="boostGrid" aria-label="광고 보너스">
-        <BoostCard
-          icon={<Zap size={26} />}
-          title="슈퍼 동전쥐"
-          description="광고 보고 황금 코인을 바로 받아요"
-          badge="AD"
-          disabled={busyAction != null || jarBroken || jarFull}
-          loading={busyAction === 'double'}
-          onClick={() => runAction('double', summonSuperMouseWithAd)}
-        />
+      <section className="boostGrid" aria-label="보너스">
+        {adFeaturesVisible ? (
+          <BoostCard
+            icon={<Zap size={26} />}
+            title="슈퍼 동전쥐"
+            description="광고 보고 황금 코인을 바로 받아요"
+            badge="AD"
+            disabled={busyAction != null || jarBroken || jarFull}
+            loading={busyAction === 'double'}
+            onClick={() => runAction('double', summonSuperMouseWithAd)}
+          />
+        ) : null}
         <BoostCard
           icon={<Gift size={26} />}
           title="황금 동굴"
@@ -838,10 +903,10 @@ export default function App() {
             state.openedGoldenJarToday
               ? '내일 다시 갈 수 있어요'
               : goldenJarPreviewCoins != null
-                ? `${formatCoin(goldenJarPreviewCoins)} 발견 · 광고 보고 받기`
+                ? `${formatCoin(goldenJarPreviewCoins)} 발견 · ${adFeaturesVisible ? '광고 보고 받기' : '받기'}`
                 : '보너스 복돈 먼저 찾기'
           }
-          badge="AD"
+          badge={adFeaturesVisible ? 'AD' : undefined}
           disabled={busyAction != null || state.openedGoldenJarToday}
           loading={busyAction === 'golden'}
           onClick={() => runAction('golden', startGoldenCaveSearch)}
@@ -863,7 +928,7 @@ export default function App() {
             title={obstacleCopy.title}
             description={obstacleCopy.description}
             actionLabel={obstacleCopy.actionLabel}
-            disabled={obstacleProtectionActive || busyAction != null}
+            disabled={obstacleProtectionActive || !adFeaturesVisible || busyAction != null}
             loading={busyAction === 'boost'}
             onClick={() => runAction('boost', clearObstacleWithAd)}
           />
@@ -900,7 +965,9 @@ export default function App() {
             <p>
               {totalTossPoints > 0
                 ? '항아리를 비우고 지급 요청이 완료된 금액이에요.'
-                : '항아리를 가득 채운 뒤 광고를 보면 포인트 지급을 요청해요.'}
+                : adFeaturesVisible
+                  ? '항아리를 가득 채운 뒤 광고를 보면 포인트 지급을 요청해요.'
+                  : '항아리를 가득 채운 뒤 비우면 포인트 지급을 요청해요.'}
             </p>
           </div>
         </div>
@@ -994,9 +1061,14 @@ export default function App() {
             ) : (
               <>
                 <strong>{formatCoin(goldenJarPreviewCoins ?? 0)}을 발견했어요</strong>
-                <p>광고를 끝까지 보면 발견한 복돈을 항아리에 담을 수 있어요.</p>
+                <p>
+                  {adFeaturesVisible
+                    ? '광고를 끝까지 보면 발견한 복돈을 항아리에 담을 수 있어요.'
+                    : '받기를 누르면 발견한 복돈을 항아리에 담아요.'}
+                </p>
                 <Button size="large" disabled={busyAction != null} onClick={() => runAction('golden', claimGoldenJarWithAd)}>
-                  광고 보고 {formatCoin(goldenJarPreviewCoins ?? 0)} 받기
+                  {adFeaturesVisible ? '광고 보고 ' : ''}
+                  {formatCoin(goldenJarPreviewCoins ?? 0)} 받기
                 </Button>
               </>
             )}
@@ -1378,7 +1450,7 @@ type BoostCardProps = {
   icon: React.ReactNode;
   title: string;
   description: string;
-  badge: string;
+  badge?: string;
   disabled: boolean;
   loading: boolean;
   onClick: () => void;
@@ -1387,7 +1459,7 @@ type BoostCardProps = {
 function BoostCard({ icon, title, description, badge, disabled, loading, onClick }: BoostCardProps) {
   return (
     <button className="boostCard" disabled={disabled || loading} onClick={onClick}>
-      <span className="adBadge">{badge}</span>
+      {badge != null ? <span className="adBadge">{badge}</span> : null}
       <span className="boostIcon">{icon}</span>
       <strong>{title}</strong>
       <small>{loading ? '처리 중' : description}</small>
@@ -1492,6 +1564,7 @@ function getObstacleCopy(
   event: ReturnType<typeof getCurrentObstacleEvent>,
   protectionActive: boolean,
   state: RewardState,
+  adFeaturesVisible: boolean,
 ) {
   if (protectionActive) {
     return {
@@ -1506,8 +1579,10 @@ function getObstacleCopy(
     return {
       icon: <Cat size={22} />,
       title: '고양이가 길목에서 낮잠 중',
-      description: '동전쥐가 8분 뒤에 돌아와요. 광고를 보면 보초쥐가 1시간 동안 길을 열어요.',
-      actionLabel: '보초쥐 부르기',
+      description: adFeaturesVisible
+        ? '동전쥐가 8분 뒤에 돌아와요. 광고를 보면 보초쥐가 1시간 동안 길을 열어요.'
+        : '동전쥐가 8분 뒤에 돌아와요. 조금만 기다려 주세요.',
+      actionLabel: adFeaturesVisible ? '보초쥐 부르기' : '기다리는 중',
     };
   }
 
@@ -1515,8 +1590,10 @@ function getObstacleCopy(
     return {
       icon: <ShieldCheck size={22} />,
       title: '도둑쥐가 복돈을 노리고 있어요',
-      description: '그냥 두면 다음 복돈이 줄어요. 광고 보고 보초를 세우면 1시간 동안 막아요.',
-      actionLabel: '보초 세우기',
+      description: adFeaturesVisible
+        ? '그냥 두면 다음 복돈이 줄어요. 광고 보고 보초를 세우면 1시간 동안 막아요.'
+        : '다음 복돈이 조금 줄 수 있어요. 곧 지나가요.',
+      actionLabel: adFeaturesVisible ? '보초 세우기' : '지나가는 중',
     };
   }
 
@@ -1531,6 +1608,7 @@ function getHeroGuide({
   pendingCoins,
   obstacleEvent,
   promotionSuspended,
+  adFeaturesVisible,
 }: {
   jarBroken: boolean;
   jarRepairReady: boolean;
@@ -1539,6 +1617,7 @@ function getHeroGuide({
   pendingCoins: number;
   obstacleEvent: ReturnType<typeof getCurrentObstacleEvent>;
   promotionSuspended: boolean;
+  adFeaturesVisible: boolean;
 }) {
   if (jarBroken) {
     return jarRepairReady
@@ -1548,7 +1627,9 @@ function getHeroGuide({
         }
       : {
           title: '항아리를 바꾸다 깨뜨려버렸어요',
-          description: `다시 준비하는 데 ${formatDuration(jarRepairRemainingMs)} 걸려요. 광고를 보면 바로 새 항아리로 바꿀 수 있어요.`,
+          description: adFeaturesVisible
+            ? `다시 준비하는 데 ${formatDuration(jarRepairRemainingMs)} 걸려요. 광고를 보면 바로 새 항아리로 바꿀 수 있어요.`
+            : '아래 버튼을 누르면 새 항아리로 바꿔요.',
         };
   }
 
@@ -1560,18 +1641,20 @@ function getHeroGuide({
         }
       : {
           title: '항아리가 가득 찼어요',
-          description: '광고를 보고 항아리를 비우면 토스 포인트 지급을 요청하고 새 항아리로 다시 모아요.',
+          description: adFeaturesVisible
+            ? '광고를 보고 항아리를 비우면 토스 포인트 지급을 요청하고 새 항아리로 다시 모아요.'
+            : '항아리를 비우면 토스 포인트 지급을 요청하고 새 항아리로 다시 모아요.',
         };
   }
 
-  if (obstacleEvent === 'coin_thief') {
+  if (obstacleEvent === 'coin_thief' && adFeaturesVisible) {
     return {
       title: '다음 복돈이 줄어들 수 있어요',
       description: '아래에서 광고 보고 보초를 세우면 1시간 동안 도둑쥐를 막아요.',
     };
   }
 
-  if (obstacleEvent === 'cat_nap') {
+  if (obstacleEvent === 'cat_nap' && adFeaturesVisible) {
     return {
       title: '동전쥐가 늦게 돌아오고 있어요',
       description: '아래에서 광고 보고 보초쥐를 부르면 1시간 동안 고양이를 피해요.',
