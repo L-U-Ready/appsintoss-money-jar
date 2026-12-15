@@ -68,6 +68,7 @@ import {
   REVIEW_REQUEST_STORAGE_KEY,
   shouldRequestReview,
 } from './review-request';
+import { formatProtectionRemaining, getVisitMissionStatus, VisitMissionStatus } from './visit-mission';
 import {
   createPromotionSuspension,
   describePromotionFailure,
@@ -80,6 +81,8 @@ import {
   claimAccumulatedCoins,
   claimDailyCheckIn,
   clearObstacleEvent,
+  cancelVisitMissionReward,
+  completeVisitMissionReward,
   completeJar,
   getCoinDropIntervalMs,
   getCurrentLevel,
@@ -89,7 +92,6 @@ import {
   getDailyCheckInRewardAmount,
   getJarRepairRemainingMs,
   getNextCoinRemainingMs,
-  getObstacleProtectionRemainingMinutes,
   getPendingCoins,
   getRewardMaxAccumulationHours,
   getNextCheckInBonusLabel,
@@ -97,6 +99,7 @@ import {
   getTodayKey,
   grantFriendInviteReward,
   grantReward,
+  startVisitMissionReward,
   isJarBroken,
   isJarRepairReady,
   isDailyCheckInAvailable,
@@ -143,6 +146,11 @@ export default function App() {
   const [promotionSuspension, setPromotionSuspension] = useState<PromotionSuspension | null>(null);
   const [now, setNow] = useState(Date.now());
   const [adStatus, setAdStatus] = useState<RewardedAdStatus | 'unsupported' | null>(null);
+  const [guardArrived, setGuardArrived] = useState(false);
+  const stateRef = useRef<RewardState | null>(null);
+  stateRef.current = state;
+  /** 방문 미션으로 다른 앱을 연 뒤 이 화면이 가려졌는지(돌아온 것을 알아채기 위해). */
+  const leftForVisitMissionRef = useRef(false);
   const loadedUserRef = useRef(false);
   const trackedJarProgressReachedRef = useRef<string | null>(null);
   const reviewRequestedThisSessionRef = useRef(false);
@@ -154,7 +162,13 @@ export default function App() {
 
     loadedUserRef.current = true;
     getUserHash().then(async (userHash) => {
-      setState(await loadRewardState(userHash));
+      const loaded = await loadRewardState(userHash);
+      // 다른 앱으로 나간 사이 웹뷰가 새로 열렸다면, 다시 불러온 지금이 돌아온 순간이다.
+      const mission = await completeVisitMissionReward(loaded);
+      setState(mission.state);
+      if (mission.completed) {
+        setGuardArrived(true);
+      }
     });
   }, []);
 
@@ -208,6 +222,49 @@ export default function App() {
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
+  }, []);
+
+  // 방문 미션: 다른 앱을 보고 돌아오면(화면이 다시 보이면) 오늘 첫 1번 보초 동전쥐 1시간 보호를 켠다.
+  useEffect(() => {
+    const markLeft = () => {
+      if (stateRef.current?.visitMissionPendingAt != null) {
+        leftForVisitMissionRef.current = true;
+      }
+    };
+    const handleReturn = async () => {
+      const current = stateRef.current;
+      if (!leftForVisitMissionRef.current || current?.visitMissionPendingAt == null) {
+        return;
+      }
+
+      leftForVisitMissionRef.current = false;
+      const mission = await completeVisitMissionReward(current);
+      setState(mission.state);
+      if (mission.completed) {
+        setGuardArrived(true);
+      }
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        markLeft();
+      } else {
+        void handleReturn();
+      }
+    };
+    const handleFocus = () => void handleReturn();
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pagehide', markLeft);
+    window.addEventListener('blur', markLeft);
+    window.addEventListener('pageshow', handleFocus);
+    window.addEventListener('focus', handleFocus);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pagehide', markLeft);
+      window.removeEventListener('blur', markLeft);
+      window.removeEventListener('pageshow', handleFocus);
+      window.removeEventListener('focus', handleFocus);
+    };
   }, []);
 
   useEffect(() => {
@@ -291,12 +348,13 @@ export default function App() {
   const jarRepairReady = isJarRepairReady(state, now);
   const jarRepairRemainingMs = getJarRepairRemainingMs(state, now);
   const todayKey = getTodayKey();
+  const visitMission = getVisitMissionStatus(state, todayKey);
   const checkInAvailable = isDailyCheckInAvailable(state, todayKey);
   const checkInRewardAmount = getDailyCheckInRewardAmount(state.streak);
   const obstacleEvent = getCurrentObstacleEvent(state);
   const obstacleProtectionActive = isObstacleProtectionActive(state);
   const adFeaturesVisible = areAdFeaturesVisible(rewardedAdMode, adStatus, isDev);
-  const obstacleCopy = getObstacleCopy(obstacleEvent, obstacleProtectionActive, state, adFeaturesVisible);
+  const obstacleCopy = getObstacleCopy(obstacleEvent, obstacleProtectionActive, state, adFeaturesVisible, now);
   const promotionSuspended = isPromotionSuspended(promotionSuspension, PROMOTION_CODE, now);
   const inviteStatus = getFriendInviteStatus(state, todayKey);
   const heroGuide = getHeroGuide({
@@ -316,6 +374,7 @@ export default function App() {
     obstacleProtectionActive,
     superMouseActive: false,
     goldenJarPreviewCoins,
+    protectionRemaining: formatProtectionRemaining(state.obstacleSafeUntil, now),
   });
 
   const runAction = async (actionName: string, action: () => Promise<void>) => {
@@ -506,8 +565,15 @@ export default function App() {
 
   const openOtherApp = async (app: OtherMiniApp) => {
     await trackConversionEvent('other_app_opened', { appName: app.appName });
+    // 오늘 아직 안 받았으면 '나갔다 오는 중'을 먼저 저장한다(이동하면 이 화면이 사라질 수 있어서).
+    // 보호는 돌아왔을 때 켠다.
+    const mission = await startVisitMissionReward(state, todayKey);
+    setState(mission.state);
     const opened = await openMiniApp(getMiniAppDeepLink(app.appName));
     if (!opened) {
+      if (mission.started) {
+        setState(await cancelVisitMissionReward(mission.state));
+      }
       setToast({
         title: `${app.title}을 열지 못했어요`,
         description: '잠시 뒤 다시 시도해 주세요.',
@@ -1007,23 +1073,30 @@ export default function App() {
       </section>
 
       {OTHER_APPS.length > 0 ? (
-        <section className="otherApps" aria-label="이 제작자의 다른 미니앱">
+        <section className="otherApps" aria-label="함께 보면 좋은 미니앱, 같은 제작자가 만들었어요">
           <div className="sectionTitle">
-            <h2>이 제작자의 다른 미니앱</h2>
+            <h2>함께 보면 좋은 미니앱</h2>
           </div>
-          <p className="otherAppsNotice">누르면 돈항아리를 나가 다른 미니앱으로 이동해요.</p>
+          <p className="otherAppsMaker">같은 제작자가 만들었어요</p>
+          <p className="otherAppsNotice">누르면 돈항아리를 나가 다른 미니앱으로 이동해요</p>
+          <VisitMissionLine status={visitMission} />
           <ul>
             {OTHER_APPS.map((app) => (
               <li key={app.appName}>
                 <button type="button" disabled={busyAction != null} onClick={() => openOtherApp(app)}>
+                  <img
+                    src={`${import.meta.env.BASE_URL}${app.icon}`}
+                    alt=""
+                    width={52}
+                    height={52}
+                    loading="lazy"
+                    decoding="async"
+                  />
                   <span>
                     <strong>{app.title}</strong>
                     <small>{app.description}</small>
                   </span>
-                  <em>
-                    다른 앱으로 이동
-                    <ExternalLink size={15} aria-hidden="true" />
-                  </em>
+                  <ExternalLink size={18} aria-hidden="true" />
                 </button>
               </li>
             ))}
@@ -1081,7 +1154,7 @@ export default function App() {
           <div className="guideList">
             <GuideItem visual="mouse" title="동전쥐" description={`5분마다 복돈을 가져와요. 최대 ${getRewardMaxAccumulationHours()}시간까지 쌓여요.`} />
             <GuideItem visual="super" title="슈퍼 동전쥐" description={`광고를 보면 황금 코인 ${formatCoin(getSuperMouseBonus())}을 바로 항아리에 담아요.`} />
-            <GuideItem visual="guard" title="보초쥐" description="광고를 보면 1시간 동안 고양이와 도둑쥐를 막아줘요." />
+            <GuideItem visual="guard" title="보초쥐" description="광고를 보거나, 함께 보면 좋은 미니앱을 둘러보고 오면(하루 1번) 1시간 동안 고양이와 도둑쥐를 막아줘요." />
             <GuideItem visual="cave" title="황금 동굴" description="먼저 동굴을 탐색해 발견한 복돈을 확인하고, 광고를 보면 받을 수 있어요." />
             <GuideItem visual="cat" title="고양이 낮잠" description="고양이가 길목에 있으면 동전쥐가 8분 뒤에 돌아와요. 광고로 1시간 동안 피할 수 있어요." />
             <GuideItem visual="thief" title="도둑쥐" description="도둑쥐가 나타나면 다음 복돈이 줄어요. 광고로 보초를 세우면 1시간 동안 막아요." />
@@ -1090,6 +1163,8 @@ export default function App() {
           </div>
         </Modal>
       ) : null}
+
+      {guardArrived ? <GuardArrivedModal onClose={() => setGuardArrived(false)} /> : null}
 
       {rewardEvent != null ? (
         <RewardEventModal event={rewardEvent} onClose={() => void closeRewardEvent()} />
@@ -1199,6 +1274,7 @@ function getStageScene({
   obstacleProtectionActive,
   superMouseActive,
   goldenJarPreviewCoins,
+  protectionRemaining,
 }: {
   jarBroken: boolean;
   jarRepairReady: boolean;
@@ -1206,6 +1282,8 @@ function getStageScene({
   obstacleProtectionActive: boolean;
   superMouseActive: boolean;
   goldenJarPreviewCoins: number | null;
+  /** 보호 남은 시간(mm:ss). */
+  protectionRemaining: string;
 }): StageScene {
   if (jarBroken) {
     return {
@@ -1224,7 +1302,7 @@ function getStageScene({
   if (obstacleProtectionActive) {
     return {
       type: 'guard',
-      label: '보초쥐가 지키는 중',
+      label: `보초 동전쥐가 지키는 중 · ${protectionRemaining}`,
     };
   }
 
@@ -1359,13 +1437,16 @@ function Modal({
   title,
   children,
   onClose,
+  centered = false,
 }: {
   title: string;
   children: React.ReactNode;
   onClose: () => void;
+  /** 화면 가운데에 크게 띄운다(기본은 아래에서 올라오는 시트). */
+  centered?: boolean;
 }) {
   return (
-    <div className="modalBackdrop" role="presentation">
+    <div className={centered ? 'modalBackdrop modalBackdrop--center' : 'modalBackdrop'} role="presentation">
       <section className="modalSheet" role="dialog" aria-modal="true" aria-label={title}>
         <div className="modalHeader">
           <h2>{title}</h2>
@@ -1516,9 +1597,11 @@ type MissionRowProps = {
   disabled: boolean;
   loading: boolean;
   onClick: () => void;
+  /** 설명 아래에 붙는 보조 동작(예: 보초 동전쥐 부르기). */
+  extra?: React.ReactNode;
 };
 
-function MissionRow({ icon, title, description, actionLabel, disabled, loading, onClick }: MissionRowProps) {
+function MissionRow({ icon, title, description, actionLabel, disabled, loading, onClick, extra }: MissionRowProps) {
   return (
     <article className="missionRow">
       <div className="missionIcon" aria-hidden="true">
@@ -1527,11 +1610,41 @@ function MissionRow({ icon, title, description, actionLabel, disabled, loading, 
       <div>
         <h2>{title}</h2>
         <p>{description}</p>
+        {extra}
       </div>
       <Button size="small" disabled={disabled || loading} onClick={onClick}>
         {loading ? '처리 중' : actionLabel}
       </Button>
     </article>
+  );
+}
+
+function VisitMissionLine({ status }: { status: VisitMissionStatus }) {
+  return (
+    <p className={status.doneToday ? 'visitMission done' : 'visitMission'} role="status">
+      {status.doneToday ? <BadgeCheck size={18} aria-hidden="true" /> : <ShieldCheck size={18} aria-hidden="true" />}
+      <span>
+        {status.doneToday
+          ? '오늘 보초 동전쥐를 불렀어요'
+          : '오늘 한 곳 둘러보고 오면 보초 동전쥐가 1시간 지켜 줘요(하루 1번)'}
+      </span>
+    </p>
+  );
+}
+
+function GuardArrivedModal({ onClose }: { onClose: () => void }) {
+  return (
+    <Modal title="보초 동전쥐가 왔어요" onClose={onClose} centered>
+      <div className="rewardEvent rewardEvent--guard guardArrived">
+        <div className="rewardStage" aria-hidden="true">
+          <CharacterVisual type="guard" />
+        </div>
+        <p>지금부터 1시간 동안 고양이와 도둑쥐를 막아 줘요</p>
+        <Button size="large" onClick={onClose}>
+          확인
+        </Button>
+      </div>
+    </Modal>
   );
 }
 
@@ -1565,12 +1678,13 @@ function getObstacleCopy(
   protectionActive: boolean,
   state: RewardState,
   adFeaturesVisible: boolean,
+  now: number,
 ) {
   if (protectionActive) {
     return {
       icon: <Timer size={22} />,
       title: '보초 동전쥐가 지켜보는 중',
-      description: `${getObstacleProtectionRemainingMinutes(state)}분 동안 방해 이벤트가 나타나지 않아요`,
+      description: `남은 시간 ${formatProtectionRemaining(state.obstacleSafeUntil, now)} · 고양이와 도둑쥐가 오지 않아요`,
       actionLabel: '안전',
     };
   }

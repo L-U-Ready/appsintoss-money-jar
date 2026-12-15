@@ -23,6 +23,7 @@ import {
   migrateFriendInviteProgress,
   recordFriendInvite,
 } from './friend-invite';
+import { cancelVisitMission, completeVisitMission, startVisitMission } from './visit-mission';
 
 export type RewardReason =
   | 'claim'
@@ -68,6 +69,9 @@ export type RewardState = {
   friendInviteDate: string | null;
   friendInvitesToday: number;
   friendInviteTotal: number;
+  /** 방문 미션('함께 보면 좋은 미니앱' 둘러보고 오기) 상태. src/visit-mission.ts 참고. */
+  visitMissionDate: string | null;
+  visitMissionPendingAt: string | null;
   completedJars: number;
   ledger: RewardLedgerItem[];
 };
@@ -119,6 +123,8 @@ export function createInitialState(userHash: string): RewardState {
     friendInviteDate: null,
     friendInvitesToday: 0,
     friendInviteTotal: 0,
+    visitMissionDate: null,
+    visitMissionPendingAt: null,
     completedJars: 0,
     ledger: [],
   };
@@ -173,6 +179,8 @@ export async function loadRewardState(userHash: string): Promise<RewardState> {
     openedGoldenJarToday: migratedLedger.some((item) => item.rewardKey === `${today}:golden_jar`),
     invitedToday: migratedLedger.some((item) => item.rewardKey.startsWith(`${today}:friend_invite`)),
     ...migrateFriendInviteProgress(saved, migratedLedger, today),
+    visitMissionDate: saved.visitMissionDate ?? null,
+    visitMissionPendingAt: saved.visitMissionPendingAt ?? null,
     completedJars: saved.completedJars ?? saved.completedTowers ?? 0,
     ledger: migratedLedger,
   };
@@ -338,6 +346,57 @@ export async function clearObstacleEvent(state: RewardState) {
 
   await saveRewardState(next);
   return next;
+}
+
+/** '함께 보면 좋은 미니앱'에서 앱을 눌렀을 때 '나갔다 오는 중'을 저장한다(오늘 이미 불렀으면 안 함). */
+export async function startVisitMissionReward(state: RewardState, today = getTodayKey(), now = Date.now()) {
+  const result = startVisitMission(state, today, now);
+  if (!result.started) {
+    return { state, started: false };
+  }
+
+  await saveRewardState(result.progress);
+  return { state: result.progress, started: true };
+}
+
+/** 이동하지 못했을 때 '나갔다 오는 중'을 지운다. */
+export async function cancelVisitMissionReward(state: RewardState) {
+  const next = cancelVisitMission(state);
+  if (next !== state) {
+    await saveRewardState(next);
+  }
+  return next;
+}
+
+/** 돌아왔을 때 오늘 첫 방문이면 보초 동전쥐 1시간 보호를 켜고 지금 방해 이벤트를 치운다. */
+export async function completeVisitMissionReward(state: RewardState, today = getTodayKey(), now = Date.now()) {
+  const result = completeVisitMission(state, today, now);
+  if (result.progress === state) {
+    return { state, completed: false };
+  }
+
+  if (!result.completed) {
+    await saveRewardState(result.progress);
+    return { state: result.progress, completed: false };
+  }
+
+  const item: RewardLedgerItem = {
+    id: createId(),
+    userHash: state.userHash,
+    reason: 'obstacle_event',
+    rewardKey: `${today}:obstacle_event:visit_mission`,
+    amount: 0,
+    createdAt: new Date(now).toISOString(),
+  };
+  const next: RewardState = {
+    ...result.progress,
+    obstacleEvent: null,
+    obstacleEventStartedAt: null,
+    ledger: [item, ...state.ledger].slice(0, 40),
+  };
+
+  await saveRewardState(next);
+  return { state: next, completed: true };
 }
 
 export async function completeJar(state: RewardState) {
