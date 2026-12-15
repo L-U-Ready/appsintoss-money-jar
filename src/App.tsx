@@ -1154,7 +1154,7 @@ export default function App() {
           <div className="guideList">
             <GuideItem visual="mouse" title="동전쥐" description={`5분마다 복돈을 가져와요. 최대 ${getRewardMaxAccumulationHours()}시간까지 쌓여요.`} />
             <GuideItem visual="super" title="슈퍼 동전쥐" description={`광고를 보면 황금 코인 ${formatCoin(getSuperMouseBonus())}을 바로 항아리에 담아요.`} />
-            <GuideItem visual="guard" title="보초쥐" description="광고를 보거나 대기 중인 보초 동전쥐를 부르면 1시간 동안 고양이와 도둑쥐를 막아줘요." />
+            <GuideItem visual="guard" title="보초쥐" description="광고를 보거나, 함께 보면 좋은 미니앱을 둘러보고 오면(하루 1번) 1시간 동안 고양이와 도둑쥐를 막아줘요." />
             <GuideItem visual="cave" title="황금 동굴" description="먼저 동굴을 탐색해 발견한 복돈을 확인하고, 광고를 보면 받을 수 있어요." />
             <GuideItem visual="cat" title="고양이 낮잠" description="고양이가 길목에 있으면 동전쥐가 8분 뒤에 돌아와요. 광고로 1시간 동안 피할 수 있어요." />
             <GuideItem visual="thief" title="도둑쥐" description="도둑쥐가 나타나면 다음 복돈이 줄어요. 광고로 보초를 세우면 1시간 동안 막아요." />
