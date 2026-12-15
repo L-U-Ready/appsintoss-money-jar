@@ -1380,30 +1380,6 @@ h1 {
   color: #3182f6;
 }
 
-.guardTicketAction {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  margin-top: 8px;
-}
-
-.guardTicketAction > span {
-  display: inline-flex;
-  gap: 4px;
-  align-items: center;
-  font-size: 14px;
-  font-weight: 600;
-  color: #333d4b;
-}
-
-.guardTicketAction > small {
-  flex-basis: 100%;
-  margin-top: -6px;
-  font-size: 13px;
-  color: #6b7684;
-}
-
 .otherAppsNotice {
   margin-top: 6px;
   font-size: 15px;
@@ -1551,6 +1527,14 @@ h1 {
   padding: 16px;
   overflow: hidden;
   background: rgba(25, 31, 40, 0.34);
+}
+
+.modalBackdrop--center {
+  align-items: center;
+}
+
+.modalBackdrop--center .modalHeader h2 {
+  font-size: 22px;
 }
 
 .modalSheet {
@@ -1865,6 +1849,29 @@ h1 {
   font-size: 14px;
   line-height: 1.45;
   color: #6b7684;
+}
+
+/* 방문 미션에서 돌아왔을 때: 가운데 큰 카드, 보초 동전쥐를 크게 가운데에. */
+.guardArrived {
+  gap: 14px;
+}
+
+.guardArrived .rewardStage {
+  height: 150px;
+}
+
+.guardArrived .rewardStage > .character--guard {
+  right: auto;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%) scale(0.9);
+  transform-origin: center bottom;
+}
+
+.guardArrived p {
+  font-size: 18px;
+  font-weight: 600;
+  color: #333d4b;
 }
 
 @keyframes caveCoin {

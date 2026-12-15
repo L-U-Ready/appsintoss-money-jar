@@ -23,7 +23,7 @@ import {
   migrateFriendInviteProgress,
   recordFriendInvite,
 } from './friend-invite';
-import { getGuardTickets, grantVisitMissionTicket, spendGuardTicket } from './visit-mission';
+import { cancelVisitMission, completeVisitMission, startVisitMission } from './visit-mission';
 
 export type RewardReason =
   | 'claim'
@@ -69,9 +69,9 @@ export type RewardState = {
   friendInviteDate: string | null;
   friendInvitesToday: number;
   friendInviteTotal: number;
-  /** 방문 미션으로 받은 무료 보초 동전쥐(광고 없는 보호 1회) 수와 마지막 지급일. src/visit-mission.ts 참고. */
-  guardTickets: number;
+  /** 방문 미션('함께 보면 좋은 미니앱' 둘러보고 오기) 상태. src/visit-mission.ts 참고. */
   visitMissionDate: string | null;
+  visitMissionPendingAt: string | null;
   completedJars: number;
   ledger: RewardLedgerItem[];
 };
@@ -123,8 +123,8 @@ export function createInitialState(userHash: string): RewardState {
     friendInviteDate: null,
     friendInvitesToday: 0,
     friendInviteTotal: 0,
-    guardTickets: 0,
     visitMissionDate: null,
+    visitMissionPendingAt: null,
     completedJars: 0,
     ledger: [],
   };
@@ -179,8 +179,8 @@ export async function loadRewardState(userHash: string): Promise<RewardState> {
     openedGoldenJarToday: migratedLedger.some((item) => item.rewardKey === `${today}:golden_jar`),
     invitedToday: migratedLedger.some((item) => item.rewardKey.startsWith(`${today}:friend_invite`)),
     ...migrateFriendInviteProgress(saved, migratedLedger, today),
-    guardTickets: getGuardTickets(saved),
     visitMissionDate: saved.visitMissionDate ?? null,
+    visitMissionPendingAt: saved.visitMissionPendingAt ?? null,
     completedJars: saved.completedJars ?? saved.completedTowers ?? 0,
     ledger: migratedLedger,
   };
@@ -348,29 +348,43 @@ export async function clearObstacleEvent(state: RewardState) {
   return next;
 }
 
-/** '함께 보면 좋은 미니앱'에서 앱을 눌렀을 때 하루 1번 무료 보초 동전쥐(광고 없는 보호 1회)을 준다(보유 최대 1개). */
-export async function grantVisitMissionReward(state: RewardState, today = getTodayKey()) {
-  const result = grantVisitMissionTicket(state, today);
-  if (!result.granted) {
-    return { state, granted: false };
+/** '함께 보면 좋은 미니앱'에서 앱을 눌렀을 때 '나갔다 오는 중'을 저장한다(오늘 이미 불렀으면 안 함). */
+export async function startVisitMissionReward(state: RewardState, today = getTodayKey(), now = Date.now()) {
+  const result = startVisitMission(state, today, now);
+  if (!result.started) {
+    return { state, started: false };
   }
 
   await saveRewardState(result.progress);
-  return { state: result.progress, granted: true };
+  return { state: result.progress, started: true };
 }
 
-/** 무료 보초 동전쥐(광고 없는 보호 1회)으로 지금 방해 이벤트를 치우고 1시간 동안 막는다(광고 보호와 같은 효과). */
-export async function clearObstacleEventWithTicket(state: RewardState, now = Date.now()) {
-  const result = spendGuardTicket(state, now);
-  if (!result.used) {
-    return { state, used: false };
+/** 이동하지 못했을 때 '나갔다 오는 중'을 지운다. */
+export async function cancelVisitMissionReward(state: RewardState) {
+  const next = cancelVisitMission(state);
+  if (next !== state) {
+    await saveRewardState(next);
+  }
+  return next;
+}
+
+/** 돌아왔을 때 오늘 첫 방문이면 보초 동전쥐 1시간 보호를 켜고 지금 방해 이벤트를 치운다. */
+export async function completeVisitMissionReward(state: RewardState, today = getTodayKey(), now = Date.now()) {
+  const result = completeVisitMission(state, today, now);
+  if (result.progress === state) {
+    return { state, completed: false };
+  }
+
+  if (!result.completed) {
+    await saveRewardState(result.progress);
+    return { state: result.progress, completed: false };
   }
 
   const item: RewardLedgerItem = {
     id: createId(),
     userHash: state.userHash,
     reason: 'obstacle_event',
-    rewardKey: `${getTodayKey()}:obstacle_event:ticket:${createId()}`,
+    rewardKey: `${today}:obstacle_event:visit_mission`,
     amount: 0,
     createdAt: new Date(now).toISOString(),
   };
@@ -382,7 +396,7 @@ export async function clearObstacleEventWithTicket(state: RewardState, now = Dat
   };
 
   await saveRewardState(next);
-  return { state: next, used: true };
+  return { state: next, completed: true };
 }
 
 export async function completeJar(state: RewardState) {

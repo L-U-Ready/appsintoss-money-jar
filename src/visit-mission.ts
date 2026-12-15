@@ -1,74 +1,93 @@
-// 방문 미션: '함께 보면 좋은 미니앱' 영역에서 앱을 눌러 이동하면 하루 1번 무료 보초 동전쥐(광고 없는 보호 1회)을 준다.
+// 방문 미션: '함께 보면 좋은 미니앱' 영역에서 다른 앱을 둘러보고 돌아오면, 하루 1번 그 자리에서
+// 보초 동전쥐가 1시간 동안 방해 이벤트(고양이·도둑쥐)를 막아 준다.
 //
 // 운영정책 2-2(2026-11-30 완화 공지): 자사 미니앱 이동은 명시적 홍보 영역이나 '방문 미션'처럼
 // 사용자가 스스로 고르는 경우만 허용된다. 그래서 이동은 사용자가 영역에서 직접 누를 때만 일어난다.
 //
-// 다른 앱에 실제로 들어갔는지는 알 수 없으므로 누른 시점에 지급한다. 대신 같은 날(서울 자정 기준)에는
-// 다시 주지 않고, 보유는 최대 1개다. 보초 동전쥐은 토스 포인트나 복돈이 아니라, 광고를 보면 얻는
-// '1시간 동안 방해 이벤트 없음' 보호를 광고 없이 1번 쓰게 해 주는 아이템이다.
+// 흐름
+// 1. 영역에서 앱을 누르면 '나갔다 오는 중' 표시(visitMissionPendingAt)를 저장하고 이동한다.
+// 2. 화면이 다시 보이면(visibilitychange/focus, 또는 웹뷰가 새로 열려 상태를 다시 불러올 때)
+//    오늘 아직 안 받았으면 바로 1시간 보호를 켠다. 같은 날(서울 자정 기준)에는 한 번만.
+// 3. 이미 보호 중이면 남은 시간에 더하지 않고, 지금부터 1시간과 기존 끝 시각 중 늦은 쪽을 쓴다.
+//
+// 실제로 다른 앱을 봤는지는 알 수 없다. 토스 포인트나 복돈은 주지 않는다.
 
-export const VISIT_MISSION_DAILY_LIMIT = 1;
-export const GUARD_TICKET_MAX = 1;
-export const GUARD_TICKET_SAFE_HOURS = 1;
+export const VISIT_MISSION_SAFE_HOURS = 1;
 
 export type VisitMissionProgress = {
-  /** 마지막으로 방문 미션 보초 동전쥐을 받은 날(YYYY-MM-DD, 서울). */
+  /** 마지막으로 방문 미션 보호를 켠 날(YYYY-MM-DD, 서울). */
   visitMissionDate: string | null;
-  /** 보유한 무료 보초 동전쥐(광고 없는 보호 1회) 수(0~GUARD_TICKET_MAX). */
-  guardTickets: number;
+  /** 영역에서 다른 앱을 눌러 나간 시각. 돌아와서 보호를 켜면 비운다. */
+  visitMissionPendingAt: string | null;
+  obstacleSafeUntil: string | null;
 };
 
 export type VisitMissionStatus = {
-  rewardedToday: boolean;
-  tickets: number;
-  /** 지금 눌러 이동하면 보초 동전쥐을 받을 수 있는지. */
-  available: boolean;
-  blockedBy: 'rewarded_today' | 'ticket_full' | null;
+  /** 오늘 이미 보초 동전쥐를 불렀는지. */
+  doneToday: boolean;
+  /** 다른 앱으로 나갔다가 아직 돌아오지 않은 상태인지. */
+  pending: boolean;
 };
 
-export function getGuardTickets(progress: Partial<VisitMissionProgress>) {
-  const tickets = Number.isFinite(progress.guardTickets) ? Math.floor(progress.guardTickets as number) : 0;
-  return Math.min(Math.max(tickets, 0), GUARD_TICKET_MAX);
-}
-
 export function getVisitMissionStatus(progress: VisitMissionProgress, today: string): VisitMissionStatus {
-  const tickets = getGuardTickets(progress);
-  const rewardedToday = progress.visitMissionDate === today;
-  const blockedBy = rewardedToday ? 'rewarded_today' : tickets >= GUARD_TICKET_MAX ? 'ticket_full' : null;
-
-  return { rewardedToday, tickets, available: blockedBy == null, blockedBy };
-}
-
-/** 영역에서 앱을 눌렀을 때 호출한다. 줄 수 없으면 progress를 그대로 돌려준다. */
-export function grantVisitMissionTicket<T extends VisitMissionProgress>(progress: T, today: string) {
-  const status = getVisitMissionStatus(progress, today);
-  if (!status.available) {
-    return { progress, granted: false, blockedBy: status.blockedBy };
-  }
-
   return {
-    progress: { ...progress, visitMissionDate: today, guardTickets: status.tickets + 1 },
-    granted: true,
-    blockedBy: null,
+    doneToday: progress.visitMissionDate === today,
+    pending: progress.visitMissionPendingAt != null,
   };
 }
 
-/** 보초 동전쥐 1개를 써서 지금부터 1시간 동안 방해 이벤트를 막는다. 보초 동전쥐이 없으면 바꾸지 않는다. */
-export function spendGuardTicket<T extends VisitMissionProgress & { obstacleSafeUntil: string | null }>(
-  progress: T,
-  now: number,
-) {
-  const tickets = getGuardTickets(progress);
-  if (tickets <= 0) {
-    return { progress, used: false };
+/** 영역에서 앱을 눌렀을 때. 오늘 이미 받았으면 아무것도 바꾸지 않는다. */
+export function startVisitMission<T extends VisitMissionProgress>(progress: T, today: string, now: number) {
+  if (progress.visitMissionDate === today) {
+    return { progress, started: false };
   }
+
+  return { progress: { ...progress, visitMissionPendingAt: new Date(now).toISOString() }, started: true };
+}
+
+/** 이동하지 못했을 때 '나갔다 오는 중' 표시를 지운다. */
+export function cancelVisitMission<T extends VisitMissionProgress>(progress: T) {
+  if (progress.visitMissionPendingAt == null) {
+    return progress;
+  }
+
+  return { ...progress, visitMissionPendingAt: null };
+}
+
+/**
+ * 돌아왔을 때. 나갔다 온 표시가 있고 오늘 아직 안 받았으면 1시간 보호를 켠다.
+ * 이미 보호 중이면 더하지 않고 늦게 끝나는 쪽을 유지한다.
+ */
+export function completeVisitMission<T extends VisitMissionProgress>(progress: T, today: string, now: number) {
+  if (progress.visitMissionPendingAt == null) {
+    return { progress, completed: false };
+  }
+
+  if (progress.visitMissionDate === today) {
+    return { progress: { ...progress, visitMissionPendingAt: null }, completed: false };
+  }
+
+  const missionSafeUntil = now + VISIT_MISSION_SAFE_HOURS * 60 * 60 * 1000;
+  const currentSafeUntil = progress.obstacleSafeUntil == null ? 0 : Date.parse(progress.obstacleSafeUntil) || 0;
 
   return {
     progress: {
       ...progress,
-      guardTickets: tickets - 1,
-      obstacleSafeUntil: new Date(now + GUARD_TICKET_SAFE_HOURS * 60 * 60 * 1000).toISOString(),
+      visitMissionDate: today,
+      visitMissionPendingAt: null,
+      obstacleSafeUntil: new Date(Math.max(missionSafeUntil, currentSafeUntil)).toISOString(),
     },
-    used: true,
+    completed: true,
   };
+}
+
+/** 보호 남은 시간을 'mm:ss'(1시간 이상이면 'h:mm:ss')로. */
+export function formatProtectionRemaining(safeUntil: string | null, now: number) {
+  const remainingMs = safeUntil == null ? 0 : Math.max(Date.parse(safeUntil) - now, 0);
+  const totalSeconds = Math.ceil(remainingMs / 1000);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const mmss = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+  return hours > 0 ? `${hours}:${mmss}` : mmss;
 }
