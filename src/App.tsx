@@ -1011,19 +1011,24 @@ export default function App() {
           <div className="sectionTitle">
             <h2>이 제작자의 다른 미니앱</h2>
           </div>
-          <p className="otherAppsNotice">누르면 돈항아리를 나가 다른 미니앱으로 이동해요.</p>
+          <p className="otherAppsNotice">누르면 돈항아리를 나가 다른 미니앱으로 이동해요</p>
           <ul>
             {OTHER_APPS.map((app) => (
               <li key={app.appName}>
                 <button type="button" disabled={busyAction != null} onClick={() => openOtherApp(app)}>
+                  <img
+                    src={`${import.meta.env.BASE_URL}${app.icon}`}
+                    alt=""
+                    width={52}
+                    height={52}
+                    loading="lazy"
+                    decoding="async"
+                  />
                   <span>
                     <strong>{app.title}</strong>
                     <small>{app.description}</small>
                   </span>
-                  <em>
-                    다른 앱으로 이동
-                    <ExternalLink size={15} aria-hidden="true" />
-                  </em>
+                  <ExternalLink size={18} aria-hidden="true" />
                 </button>
               </li>
             ))}
