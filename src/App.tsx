@@ -68,6 +68,7 @@ import {
   REVIEW_REQUEST_STORAGE_KEY,
   shouldRequestReview,
 } from './review-request';
+import { getVisitMissionStatus, VisitMissionStatus } from './visit-mission';
 import {
   createPromotionSuspension,
   describePromotionFailure,
@@ -80,6 +81,7 @@ import {
   claimAccumulatedCoins,
   claimDailyCheckIn,
   clearObstacleEvent,
+  clearObstacleEventWithTicket,
   completeJar,
   getCoinDropIntervalMs,
   getCurrentLevel,
@@ -97,6 +99,7 @@ import {
   getTodayKey,
   grantFriendInviteReward,
   grantReward,
+  grantVisitMissionReward,
   isJarBroken,
   isJarRepairReady,
   isDailyCheckInAvailable,
@@ -291,6 +294,7 @@ export default function App() {
   const jarRepairReady = isJarRepairReady(state, now);
   const jarRepairRemainingMs = getJarRepairRemainingMs(state, now);
   const todayKey = getTodayKey();
+  const visitMission = getVisitMissionStatus(state, todayKey);
   const checkInAvailable = isDailyCheckInAvailable(state, todayKey);
   const checkInRewardAmount = getDailyCheckInRewardAmount(state.streak);
   const obstacleEvent = getCurrentObstacleEvent(state);
@@ -460,6 +464,25 @@ export default function App() {
     });
   };
 
+  const clearObstacleWithTicket = async () => {
+    const result = await clearObstacleEventWithTicket(state);
+    if (!result.used) {
+      setToast({ title: '대기 중인 보초 동전쥐가 없어요', description: '함께 보면 좋은 미니앱을 둘러보면 하루 1번 불러 드려요.' });
+      return;
+    }
+
+    setState(result.state);
+    setRewardEvent({
+      type: 'guard',
+      title: obstacleEvent === 'coin_thief' ? '보초 동전쥐가 복돈을 지켜요' : '보초 동전쥐가 길을 열었어요',
+      description:
+        obstacleEvent === 'coin_thief'
+          ? '1시간 동안 도둑쥐가 복돈을 노리지 못해요.'
+          : '1시간 동안 고양이가 길목에 나타나지 않아요.',
+    });
+    setToast({ title: '보초 동전쥐를 불렀어요', description: '1시간 동안 방해 이벤트가 나타나지 않아요.' });
+  };
+
   const inviteFriend = async () => {
     const inviteStatus = getFriendInviteStatus(state, todayKey);
     const canReward = inviteStatus.available && !jarFull && !jarBroken;
@@ -506,6 +529,13 @@ export default function App() {
 
   const openOtherApp = async (app: OtherMiniApp) => {
     await trackConversionEvent('other_app_opened', { appName: app.appName });
+    // 다른 앱에 실제로 들어갔는지는 알 수 없으니 누른 시점에 보초 동전쥐(무료 보호 1회)를 준다(하루 1번, 보유 최대 1개).
+    // 이동하면 이 화면이 사라질 수 있으므로 저장을 먼저 끝낸다.
+    const mission = await grantVisitMissionReward(state, todayKey);
+    if (mission.granted) {
+      setState(mission.state);
+      setToast({ title: '오늘 보초 동전쥐를 받았어요', description: '방해 이벤트가 생기면 광고 없이 불러 1시간 지킬 수 있어요.' });
+    }
     const opened = await openMiniApp(getMiniAppDeepLink(app.appName));
     if (!opened) {
       setToast({
@@ -931,6 +961,25 @@ export default function App() {
             disabled={obstacleProtectionActive || !adFeaturesVisible || busyAction != null}
             loading={busyAction === 'boost'}
             onClick={() => runAction('boost', clearObstacleWithAd)}
+            extra={
+              !obstacleProtectionActive && obstacleEvent != null && visitMission.tickets > 0 ? (
+                <div className="guardTicketAction">
+                  <span>
+                    <ShieldCheck size={16} aria-hidden="true" />
+                    보초 동전쥐 {visitMission.tickets}마리 대기 중
+                  </span>
+                  <small>광고 없이 1시간 지켜줘요</small>
+                  <Button
+                    size="small"
+                    variant="weak"
+                    disabled={busyAction != null}
+                    onClick={() => runAction('ticket', clearObstacleWithTicket)}
+                  >
+                    {busyAction === 'ticket' ? '처리 중' : '보초 동전쥐 부르기'}
+                  </Button>
+                </div>
+              ) : undefined
+            }
           />
         ) : null}
         <MissionRow
@@ -1007,11 +1056,13 @@ export default function App() {
       </section>
 
       {OTHER_APPS.length > 0 ? (
-        <section className="otherApps" aria-label="이 제작자의 다른 미니앱">
+        <section className="otherApps" aria-label="함께 보면 좋은 미니앱, 같은 제작자가 만들었어요">
           <div className="sectionTitle">
-            <h2>이 제작자의 다른 미니앱</h2>
+            <h2>함께 보면 좋은 미니앱</h2>
           </div>
+          <p className="otherAppsMaker">같은 제작자가 만들었어요</p>
           <p className="otherAppsNotice">누르면 돈항아리를 나가 다른 미니앱으로 이동해요</p>
+          <VisitMissionLine status={visitMission} />
           <ul>
             {OTHER_APPS.map((app) => (
               <li key={app.appName}>
@@ -1086,7 +1137,7 @@ export default function App() {
           <div className="guideList">
             <GuideItem visual="mouse" title="동전쥐" description={`5분마다 복돈을 가져와요. 최대 ${getRewardMaxAccumulationHours()}시간까지 쌓여요.`} />
             <GuideItem visual="super" title="슈퍼 동전쥐" description={`광고를 보면 황금 코인 ${formatCoin(getSuperMouseBonus())}을 바로 항아리에 담아요.`} />
-            <GuideItem visual="guard" title="보초쥐" description="광고를 보면 1시간 동안 고양이와 도둑쥐를 막아줘요." />
+            <GuideItem visual="guard" title="보초쥐" description="광고를 보거나 대기 중인 보초 동전쥐를 부르면 1시간 동안 고양이와 도둑쥐를 막아줘요." />
             <GuideItem visual="cave" title="황금 동굴" description="먼저 동굴을 탐색해 발견한 복돈을 확인하고, 광고를 보면 받을 수 있어요." />
             <GuideItem visual="cat" title="고양이 낮잠" description="고양이가 길목에 있으면 동전쥐가 8분 뒤에 돌아와요. 광고로 1시간 동안 피할 수 있어요." />
             <GuideItem visual="thief" title="도둑쥐" description="도둑쥐가 나타나면 다음 복돈이 줄어요. 광고로 보초를 세우면 1시간 동안 막아요." />
@@ -1521,9 +1572,11 @@ type MissionRowProps = {
   disabled: boolean;
   loading: boolean;
   onClick: () => void;
+  /** 설명 아래에 붙는 보조 동작(예: 보초 동전쥐 부르기). */
+  extra?: React.ReactNode;
 };
 
-function MissionRow({ icon, title, description, actionLabel, disabled, loading, onClick }: MissionRowProps) {
+function MissionRow({ icon, title, description, actionLabel, disabled, loading, onClick, extra }: MissionRowProps) {
   return (
     <article className="missionRow">
       <div className="missionIcon" aria-hidden="true">
@@ -1532,11 +1585,29 @@ function MissionRow({ icon, title, description, actionLabel, disabled, loading, 
       <div>
         <h2>{title}</h2>
         <p>{description}</p>
+        {extra}
       </div>
       <Button size="small" disabled={disabled || loading} onClick={onClick}>
         {loading ? '처리 중' : actionLabel}
       </Button>
     </article>
+  );
+}
+
+function VisitMissionLine({ status }: { status: VisitMissionStatus }) {
+  const text = status.rewardedToday
+    ? status.tickets > 0
+      ? '오늘 보초 동전쥐를 받았어요. 방해 이벤트가 생기면 광고 없이 불러 1시간 지켜요.'
+      : '오늘 보초 동전쥐를 받았어요. 내일 다시 받을 수 있어요.'
+    : status.blockedBy === 'ticket_full'
+      ? '보초 동전쥐 1마리 대기 중이에요. 부르고 나면 다시 받을 수 있어요.'
+      : '오늘 한 곳 둘러보면 보초 동전쥐를 한 번 불러 드려요(하루 1번)';
+
+  return (
+    <p className={status.rewardedToday ? 'visitMission done' : 'visitMission'} role="status">
+      {status.rewardedToday ? <BadgeCheck size={18} aria-hidden="true" /> : <ShieldCheck size={18} aria-hidden="true" />}
+      <span>{text}</span>
+    </p>
   );
 }
 
