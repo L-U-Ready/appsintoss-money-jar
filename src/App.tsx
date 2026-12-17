@@ -743,7 +743,7 @@ export default function App() {
     await trackConversionEvent('notification_agreed', { status: result.status });
     setToast({
       title: result.status === 'already_agreed' ? '이미 알림을 받고 있어요' : '복돈 알림을 켰어요',
-      description: '동전쥐가 복돈을 모아 오면 알려드릴게요.',
+      description: '매일 저녁 8시에 복돈 도착을 알려드릴게요.',
     });
   };
 
@@ -1697,7 +1697,7 @@ function NotificationPromptCard({
         <BellRing size={22} />
       </span>
       <div>
-        <h2>복돈이 쌓이면 알려드릴까요?</h2>
+        <h2>매일 저녁 8시에 복돈 도착을 알려드릴까요?</h2>
         <p>동전쥐가 모아 온 복돈은 {getRewardMaxAccumulationHours()}시간까지만 쌓여요</p>
         <Button size="medium" disabled={busy || loading} onClick={onAgree}>
           {loading ? '처리 중' : '알림 받기'}

@@ -46,7 +46,7 @@
 - 이미지: `assets/og/money-jar-og.png` (1200×600 PNG, 번들에는 넣지 않아요). 앱과 같은 CSS 그림(항아리·동전쥐)으로 `scripts/og/og-image.html`에서 그렸고, `node scripts/og/render-og-image.mjs`로 다시 찍을 수 있어요(macOS Chrome 필요). 외부 이미지·폰트는 쓰지 않았어요.
 - 적용: `Share.createLink({ path, ogImageUrl })`의 `ogImageUrl`로 넘겨요(`src/ait.ts`). 토스앱 Android 5.240.0, iOS 5.239.0 이상에서만 반영되고 그 아래 버전은 기본 미리보기로 나가요.
 - 호스팅: 콘솔에 OG 이미지를 등록하는 곳은 없어요. 문서상 `ogImageUrl`은 `https://`로 시작하는 절대 URL이어야 하고, 토스는 개발자가 직접 올린 이미지 링크를 쓰라고 안내해요([공유 링크 문서](https://developers-apps-in-toss.toss.im/documentation/common/growth/share/miniapp-share-link.md), [개발자 커뮤니티 답변](https://techchat-apps-in-toss.toss.im/t/og-image/1904)). 번들의 `public/`은 미니앱 웹뷰 안에서만 열리고 `https://money-jar.apps.tossmini.com/...`은 밖에서 요청하면 400을 돌려줘서(2026-12-17 확인) 카카오톡 같은 곳이 가져갈 수 없어요.
-- 그래서 공개 저장소 main의 원본 주소를 기본값으로 써요: `https://raw.githubusercontent.com/L-U-Ready/appsintoss-money-jar/main/assets/og/money-jar-og.png`. 다른 곳(CDN 등)에 올리면 `.env`의 `VITE_SHARE_OG_IMAGE_URL`로 바꾸세요. `https://`가 아닌 값은 무시하고 기본 미리보기로 공유해요.
+- 그래서 OG 이미지 전용 공개 저장소에 올린 주소를 써요(2026-12-17 등록, 200 확인): `VITE_SHARE_OG_IMAGE_URL=https://raw.githubusercontent.com/L-U-Ready/appsintoss-og/main/og/money-jar.png`. `.env`가 비어 있어도 같은 주소가 기본값이에요(`src/config.ts`). 다른 곳에 올리면 이 값을 바꾸세요. `https://`가 아닌 값은 무시하고 기본 미리보기로 공유해요.
 - 이미지를 바꿔도 카카오톡 등은 미리보기를 캐시해요. 바로 반영하려면 [Kakao 공유 디버거](https://developers.kakao.com/tool/debugger/sharing)에서 캐시를 지우세요.
 
 ### 홈 화면 바로가기 안내
@@ -58,11 +58,12 @@
 
 - `.env`의 `VITE_NOTIFICATION_TEMPLATE_CODE`가 비어 있으면 알림 카드를 숨겨요(개발 서버는 테스트 코드로 보여줘요).
 - 적립 내역이 한 번이라도 생긴 뒤(앱을 써 본 뒤)에만 보여줘요. 닫거나 거절하면 7일 동안, 동의하면 계속 숨겨요(`money-jar:notification-prompt`).
-- 콘솔 템플릿 제안(기능성 리마인더, 광고성 문구 없음, 변수는 이름만):
-  - 제목: `동전쥐가 복돈을 모아 왔어요`
-  - 본문: `{이름}님, 동전쥐가 모아 온 복돈이 항아리 옆에 쌓여 있어요. 복돈은 12시간까지만 쌓이니 들어와서 받아 주세요.`
-  - 발송 주기: 하루 최대 1번, 저녁 8시. 가능하면 마지막 방문 뒤 12시간 이상 지난 동의자에게만 보내요.
-  - '항아리가 가득 찼어요'는 쓰지 않았어요. 항아리 상태는 사용자 기기에만 저장되어 서버가 알 수 없으므로, 모두에게 보내면 사실과 다른 알림이 돼요. 복돈은 5분마다 쌓이고 12시간이면 멈추므로 위 문구는 발송 시점에 거의 늘 사실이에요.
+- 콘솔 등록 값(2026-12-17 등록 완료, 템플릿·알림 동의문 포함): `VITE_NOTIFICATION_TEMPLATE_CODE=money-jar-daily-bokdon`
+  - 제목: `복돈 도착`
+  - 내용: `동전쥐가 복돈을 모아 항아리 옆에 두었어요.`
+  - 발송: 매일 20:00
+  - 동의 카드 문구도 이에 맞춰 '매일 저녁 8시에 복돈 도착을 알려드릴까요?'로 맞췄어요.
+  - '항아리가 가득 찼어요'는 쓰지 않았어요. 항아리 상태는 사용자 기기에만 저장되어 서버가 알 수 없으므로, 모두에게 보내면 사실과 다른 알림이 돼요. 복돈은 5분마다 쌓이므로 위 문구는 발송 시점에 거의 늘 사실이에요.
 
 ### 공유 진입점
 
