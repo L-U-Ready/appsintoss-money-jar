@@ -175,7 +175,11 @@ export type ShareLinkResult = { status: 'shared' | 'unavailable'; isMock: boolea
  * 이 링크로 토스 밖에서 들어온 방문은 자연 유입으로 집계된다(콘솔 공지 2026-12-11).
  * 공유 시트는 사용자가 취소해도 resolve되므로 'shared'는 "시트를 열었다"는 뜻이다.
  */
-export async function shareMiniAppLink(deepLink: string, message: (link: string) => string): Promise<ShareLinkResult> {
+export async function shareMiniAppLink(
+  deepLink: string,
+  message: (link: string) => string,
+  ogImageUrl?: string,
+): Promise<ShareLinkResult> {
   const framework = await loadFramework();
   const Share = framework?.Share;
   const createLink = Share?.createLink ?? framework?.getTossShareLink;
@@ -192,7 +196,10 @@ export async function shareMiniAppLink(deepLink: string, message: (link: string)
 
   try {
     const link = (await withTimeout(
-      Share?.createLink != null ? Share.createLink({ path: deepLink }) : createLink(deepLink),
+      // ogImageUrl은 토스앱 Android 5.240.0, iOS 5.239.0 이상에서만 반영되고, 그 아래에서는 기본 미리보기로 나간다.
+      Share?.createLink != null
+        ? Share.createLink(ogImageUrl != null ? { path: deepLink, ogImageUrl } : { path: deepLink })
+        : createLink(deepLink, ogImageUrl),
       SDK_TIMEOUT_MS,
     )) as string;
 

@@ -16,6 +16,8 @@ assert.deepEqual(CONVERSION_EVENT_NAMES, [
   'friend_invite_shared',
   'review_requested',
   'other_app_opened',
+  'home_shortcut_prompt_shown',
+  'notification_agreed',
 ]);
 
 assert.deepEqual(createConversionEventLogParams('reward_claim_started', {
