@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 5174",
-    "test": "sucrase-node tests/rewards-events.test.ts && sucrase-node tests/conversion-events.test.ts && sucrase-node tests/rewards-check-in.test.ts && sucrase-node tests/promotion.test.ts && sucrase-node tests/sdk-support.test.ts && sucrase-node tests/friend-invite.test.ts && sucrase-node tests/review-request.test.ts && sucrase-node tests/other-apps.test.ts && sucrase-node tests/visit-mission.test.ts && sucrase-node tests/rewarded-ad.test.ts && sucrase-node tests/ad-policy.test.ts",
+    "test": "sucrase-node tests/rewards-events.test.ts && sucrase-node tests/conversion-events.test.ts && sucrase-node tests/rewards-check-in.test.ts && sucrase-node tests/promotion.test.ts && sucrase-node tests/sdk-support.test.ts && sucrase-node tests/friend-invite.test.ts && sucrase-node tests/review-request.test.ts && sucrase-node tests/other-apps.test.ts && sucrase-node tests/visit-mission.test.ts && sucrase-node tests/rewarded-ad.test.ts && sucrase-node tests/ad-policy.test.ts && sucrase-node tests/growth-prompts.test.ts",
     "build": "tsc -b && vite build && ait build",
     "preview": "vite preview --host 0.0.0.0"
   },

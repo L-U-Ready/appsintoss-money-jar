@@ -9,6 +9,7 @@ import {
   HelpCircle,
   ExternalLink,
   History,
+  Smartphone,
   Share2,
   ShieldCheck,
   Timer,
@@ -47,7 +48,23 @@ import {
   PROMOTION_CODE,
   PROMOTION_REWARD_AMOUNT,
   REWARDED_AD_GROUP_ID,
+  SHARE_OG_IMAGE_URL,
 } from './config';
+import {
+  dismissHomeShortcut,
+  getShareOgImageUrl,
+  hasUsedCoreFeature,
+  HOME_SHORTCUT_PROMPT_STORAGE_KEY,
+  markHomeShortcutShown,
+  markNotificationAgreed,
+  NOTIFICATION_PROMPT_STORAGE_KEY,
+  NotificationPromptState,
+  parseHomeShortcutPromptState,
+  parseNotificationPromptState,
+  shouldOfferHomeShortcut,
+  shouldShowNotificationPrompt,
+  snoozeNotificationPrompt,
+} from './growth-prompts';
 import type { RewardedAdStatus } from './rewarded-ad';
 import { getJarProgressReachedEventKey, getJarProgressReachedStorageKey } from './conversion-events';
 import {
@@ -129,6 +146,7 @@ type RewardEvent = {
 };
 
 const OTHER_APPS = getPromotableMiniApps(OTHER_MINI_APPS);
+const SHARE_OG_IMAGE = getShareOgImageUrl(SHARE_OG_IMAGE_URL);
 
 function getInviteMessage(link: string) {
   return `토스 '돈항아리'에서 동전쥐가 모아 오는 복돈을 같이 모아봐요.\n아래 링크를 누르면 바로 열려요.\n${link}`;
@@ -147,6 +165,10 @@ export default function App() {
   const [now, setNow] = useState(Date.now());
   const [adStatus, setAdStatus] = useState<RewardedAdStatus | 'unsupported' | null>(null);
   const [guardArrived, setGuardArrived] = useState(false);
+  /** 홈 화면 바로가기 안내 카드(복돈을 받은 직후에만 뜬다). */
+  const [homeShortcutOpen, setHomeShortcutOpen] = useState(false);
+  /** 알림 동의 카드 기록. 불러오기 전(null)에는 카드를 띄우지 않는다. */
+  const [notificationPrompt, setNotificationPrompt] = useState<NotificationPromptState | null>(null);
   const stateRef = useRef<RewardState | null>(null);
   stateRef.current = state;
   /** 방문 미션으로 다른 앱을 연 뒤 이 화면이 가려졌는지(돌아온 것을 알아채기 위해). */
@@ -170,6 +192,13 @@ export default function App() {
         setGuardArrived(true);
       }
     });
+  }, []);
+
+  useEffect(() => {
+    getPersistedValue(NOTIFICATION_PROMPT_STORAGE_KEY).then(
+      (raw) => setNotificationPrompt(parseNotificationPromptState(raw)),
+      () => setNotificationPrompt(parseNotificationPromptState(null)),
+    );
   }, []);
 
   useEffect(() => {
@@ -357,6 +386,16 @@ export default function App() {
   const obstacleCopy = getObstacleCopy(obstacleEvent, obstacleProtectionActive, state, adFeaturesVisible, now);
   const promotionSuspended = isPromotionSuspended(promotionSuspension, PROMOTION_CODE, now);
   const inviteStatus = getFriendInviteStatus(state, todayKey);
+  // 바로가기 카드와 한꺼번에 뜨지 않게, 바로가기 안내가 떠 있는 동안에는 알림 카드를 숨긴다.
+  const notificationPromptVisible =
+    notificationPrompt != null &&
+    !homeShortcutOpen &&
+    shouldShowNotificationPrompt({
+      templateReady: hasNotificationTemplateCode(),
+      usedCoreFeature: hasUsedCoreFeature(state.ledger),
+      prompt: notificationPrompt,
+      now,
+    });
   const heroGuide = getHeroGuide({
     jarBroken,
     jarRepairReady,
@@ -395,6 +434,41 @@ export default function App() {
     }
   };
 
+  /** 복돈을 받은 직후(좋다고 느낀 순간)에만, 하루 한 번 이하로 바로가기를 안내한다. 닫으면 다시 안 띄운다. */
+  const offerHomeShortcut = async () => {
+    const prompt = parseHomeShortcutPromptState(
+      await getPersistedValue(HOME_SHORTCUT_PROMPT_STORAGE_KEY).catch(() => null),
+    );
+    if (!shouldOfferHomeShortcut(prompt, todayKey, true)) {
+      return;
+    }
+
+    await setPersistedValue(HOME_SHORTCUT_PROMPT_STORAGE_KEY, JSON.stringify(markHomeShortcutShown(prompt, todayKey))).catch(
+      () => undefined,
+    );
+    setHomeShortcutOpen(true);
+    void trackConversionEvent('home_shortcut_prompt_shown', {});
+  };
+
+  const closeHomeShortcut = async () => {
+    setHomeShortcutOpen(false);
+    const prompt = parseHomeShortcutPromptState(
+      await getPersistedValue(HOME_SHORTCUT_PROMPT_STORAGE_KEY).catch(() => null),
+    );
+    await setPersistedValue(HOME_SHORTCUT_PROMPT_STORAGE_KEY, JSON.stringify(dismissHomeShortcut(prompt))).catch(
+      () => undefined,
+    );
+  };
+
+  const saveNotificationPrompt = async (next: NotificationPromptState) => {
+    setNotificationPrompt(next);
+    await setPersistedValue(NOTIFICATION_PROMPT_STORAGE_KEY, JSON.stringify(next)).catch(() => undefined);
+  };
+
+  const closeNotificationPrompt = async () => {
+    await saveNotificationPrompt(snoozeNotificationPrompt(notificationPrompt ?? parseNotificationPromptState(null), Date.now()));
+  };
+
   const claimCoins = async () => {
     if (jarBroken) {
       setToast({
@@ -411,6 +485,9 @@ export default function App() {
         ? { title: `복돈 ${formatCoin(result.claimed)}을 받았어요`, description: '시간이 지나면 다시 쌓여요.' }
         : { title: '아직 받을 복돈이 없어요', description: '조금 더 기다리거나 광고로 황금항아리를 열어보세요.' },
     );
+    if (result.claimed > 0) {
+      await offerHomeShortcut();
+    }
   };
 
   const summonSuperMouseWithAd = async () => {
@@ -522,7 +599,7 @@ export default function App() {
   const inviteFriend = async () => {
     const inviteStatus = getFriendInviteStatus(state, todayKey);
     const canReward = inviteStatus.available && !jarFull && !jarBroken;
-    const shared = await shareMiniAppLink(getMiniAppDeepLink(SELF_APP_NAME), getInviteMessage);
+    const shared = await shareMiniAppLink(getMiniAppDeepLink(SELF_APP_NAME), getInviteMessage, SHARE_OG_IMAGE);
 
     if (shared.status !== 'shared') {
       setToast({
@@ -633,15 +710,14 @@ export default function App() {
             description: '내일 다시 복돈을 받을 수 있어요.',
           },
     );
+    if (result.checkedIn) {
+      await offerHomeShortcut();
+    }
 
   };
 
   const requestNotifications = async () => {
     if (!hasNotificationTemplateCode()) {
-      setToast({
-        title: '알림 템플릿 설정이 필요해요',
-        description: '.env에 VITE_NOTIFICATION_TEMPLATE_CODE를 설정하면 알림 동의가 연결돼요.',
-      });
       return;
     }
 
@@ -655,16 +731,19 @@ export default function App() {
     }
 
     if (result.status === 'rejected') {
+      await closeNotificationPrompt();
       setToast({
-        title: '알림을 끌게요',
-        description: '필요할 때 다시 알림 받기를 눌러주세요.',
+        title: '알림을 받지 않을게요',
+        description: '복돈은 들어오실 때 그대로 받을 수 있어요.',
       });
       return;
     }
 
+    await saveNotificationPrompt(markNotificationAgreed(notificationPrompt ?? parseNotificationPromptState(null)));
+    await trackConversionEvent('notification_agreed', { status: result.status });
     setToast({
       title: result.status === 'already_agreed' ? '이미 알림을 받고 있어요' : '복돈 알림을 켰어요',
-      description: '받을 복돈이 생기면 다시 방문하기 쉬워져요.',
+      description: '동전쥐가 복돈을 모아 오면 알려드릴게요.',
     });
   };
 
@@ -950,6 +1029,8 @@ export default function App() {
         </Button>
       </section>
 
+      {homeShortcutOpen ? <HomeShortcutCard onClose={() => void closeHomeShortcut()} /> : null}
+
       <section className="boostGrid" aria-label="보너스">
         {adFeaturesVisible ? (
           <BoostCard
@@ -1012,16 +1093,16 @@ export default function App() {
           loading={busyAction === 'checkin'}
           onClick={() => runAction('checkin', claimCheckIn)}
         />
-        <MissionRow
-          icon={<BellRing size={22} />}
-          title="복돈 알림 받기"
-          description="받을 복돈이 생기면 다시 오기 쉽게 알려드려요"
-          actionLabel="알림 켜기"
-          disabled={busyAction != null}
-          loading={false}
-          onClick={() => runAction('notification', requestNotifications)}
-        />
       </section>
+
+      {notificationPromptVisible ? (
+        <NotificationPromptCard
+          busy={busyAction != null}
+          loading={busyAction === 'notification'}
+          onAgree={() => runAction('notification', requestNotifications)}
+          onClose={() => void closeNotificationPrompt()}
+        />
+      ) : null}
 
       <section className="pointSummary" aria-label="토스 포인트 누적 지급 내역">
         <div>
@@ -1167,7 +1248,19 @@ export default function App() {
       {guardArrived ? <GuardArrivedModal onClose={() => setGuardArrived(false)} /> : null}
 
       {rewardEvent != null ? (
-        <RewardEventModal event={rewardEvent} onClose={() => void closeRewardEvent()} />
+        <RewardEventModal
+          event={rewardEvent}
+          onClose={() => void closeRewardEvent()}
+          onShare={
+            rewardEvent.type === 'exchange'
+              ? () => {
+                  // 결과를 친구에게 알리는 순간이라 리뷰 요청과 겹치지 않게 그냥 닫는다.
+                  setRewardEvent(null);
+                  void runAction('invite', inviteFriend);
+                }
+              : undefined
+          }
+        />
       ) : null}
     </main>
   );
@@ -1460,7 +1553,16 @@ function Modal({
   );
 }
 
-function RewardEventModal({ event, onClose }: { event: RewardEvent; onClose: () => void }) {
+function RewardEventModal({
+  event,
+  onClose,
+  onShare,
+}: {
+  event: RewardEvent;
+  onClose: () => void;
+  /** 있으면 결과 아래에 '친구에게 알려주기'를 보여준다(공유 링크 = 자연 유입). */
+  onShare?: () => void;
+}) {
   return (
     <Modal title={event.title} onClose={onClose}>
       <div className={`rewardEvent rewardEvent--${event.type}`}>
@@ -1473,6 +1575,12 @@ function RewardEventModal({ event, onClose }: { event: RewardEvent; onClose: () 
         <Button size="large" onClick={onClose}>
           확인
         </Button>
+        {onShare != null ? (
+          <button type="button" className="rewardShare" onClick={onShare}>
+            <Share2 size={18} aria-hidden="true" />
+            친구에게 돈항아리 알려주기
+          </button>
+        ) : null}
       </div>
     </Modal>
   );
@@ -1545,6 +1653,60 @@ function BoostCard({ icon, title, description, badge, disabled, loading, onClick
       <strong>{title}</strong>
       <small>{loading ? '처리 중' : description}</small>
     </button>
+  );
+}
+
+/**
+ * 홈 화면 바로가기 안내. 홈 화면 추가는 토스 내비게이션 바 ⋯(더보기)의 '홈 화면에 추가하기'로만 할 수 있고
+ * (토스앱 5.246.0 이상) 이를 여는 SDK API는 없어서, 버튼 대신 위치를 안내한다.
+ */
+function HomeShortcutCard({ onClose }: { onClose: () => void }) {
+  return (
+    <section className="growthCard" aria-label="홈 화면에 추가 안내">
+      <span className="growthIcon" aria-hidden="true">
+        <Smartphone size={22} />
+      </span>
+      <div>
+        <h2>홈 화면에 추가하면 바로 들어올 수 있어요</h2>
+        <p>
+          오른쪽 위 <b>⋯</b> → <b>홈 화면에 추가하기</b>를 눌러 보세요
+        </p>
+      </div>
+      <button type="button" className="growthClose" aria-label="안내 닫기" onClick={onClose}>
+        <X size={18} />
+      </button>
+    </section>
+  );
+}
+
+/** 기능성 알림 동의. 복돈을 한 번이라도 받아 본 뒤에만 보인다(앱을 써 보기 전에 동의부터 받지 않는다). */
+function NotificationPromptCard({
+  busy,
+  loading,
+  onAgree,
+  onClose,
+}: {
+  busy: boolean;
+  loading: boolean;
+  onAgree: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <section className="growthCard growthCard--notification" aria-label="복돈 알림 받기">
+      <span className="growthIcon" aria-hidden="true">
+        <BellRing size={22} />
+      </span>
+      <div>
+        <h2>복돈이 쌓이면 알려드릴까요?</h2>
+        <p>동전쥐가 모아 온 복돈은 {getRewardMaxAccumulationHours()}시간까지만 쌓여요</p>
+        <Button size="medium" disabled={busy || loading} onClick={onAgree}>
+          {loading ? '처리 중' : '알림 받기'}
+        </Button>
+      </div>
+      <button type="button" className="growthClose" aria-label="알림 안내 닫기" onClick={onClose}>
+        <X size={18} />
+      </button>
+    </section>
   );
 }
 

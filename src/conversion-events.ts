@@ -8,6 +8,8 @@ export const CONVERSION_EVENT_NAMES = [
   'friend_invite_shared',
   'review_requested',
   'other_app_opened',
+  'home_shortcut_prompt_shown',
+  'notification_agreed',
 ] as const;
 
 export type ConversionEventName = (typeof CONVERSION_EVENT_NAMES)[number];

@@ -6,6 +6,15 @@ export const PROMOTION_REWARD_AMOUNT = Number(import.meta.env.VITE_PROMOTION_REW
 export const NOTIFICATION_TEMPLATE_CODE =
   import.meta.env.VITE_NOTIFICATION_TEMPLATE_CODE ?? (import.meta.env.DEV ? 'NOTIF_TEMPLATE_001' : '');
 
+/**
+ * 공유 링크 미리보기(OG) 이미지. Share.createLink의 ogImageUrl은 외부(카카오톡 등)에서 가져갈 수 있는
+ * https 절대 URL이어야 해서, 미니앱 번들(public/)로는 안 되고 공개 호스팅 주소가 필요하다.
+ * 기본값은 이 공개 저장소 main 브랜치의 원본 파일(assets/og, 번들에는 넣지 않음). 다른 곳에 올렸으면 .env로 바꾼다.
+ */
+export const DEFAULT_SHARE_OG_IMAGE_URL =
+  'https://raw.githubusercontent.com/L-U-Ready/appsintoss-money-jar/main/assets/og/money-jar-og.png';
+export const SHARE_OG_IMAGE_URL = import.meta.env.VITE_SHARE_OG_IMAGE_URL ?? DEFAULT_SHARE_OG_IMAGE_URL;
+
 export function hasRewardedAdGroupId() {
   return REWARDED_AD_GROUP_ID.trim().length > 0;
 }

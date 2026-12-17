@@ -1339,6 +1339,83 @@ h1 {
   border-radius: 8px;
 }
 
+.growthCard {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  margin-top: 14px;
+  padding: 16px 44px 16px 16px;
+  background: #ffffff;
+  border: 2px solid #f5b84a;
+  border-radius: 8px;
+  box-shadow: 0 8px 20px rgba(147, 97, 34, 0.1);
+}
+
+.growthIcon {
+  display: grid;
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  color: #f08c00;
+  background: #fff0cf;
+  border-radius: 8px;
+}
+
+.growthCard h2 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.35;
+  letter-spacing: 0;
+}
+
+.growthCard p {
+  margin: 4px 0 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: #4e5968;
+}
+
+.growthCard p b {
+  color: #191f28;
+}
+
+.growthCard button:not(.growthClose) {
+  margin-top: 10px;
+}
+
+.growthClose {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  padding: 0;
+  color: #8b95a1;
+  background: transparent;
+  border: 0;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.rewardShare {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 12px;
+  font-size: 15px;
+  font-weight: 700;
+  color: #c26f00;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
 .otherApps {
   margin-top: 14px;
   padding: 18px 16px 8px;
